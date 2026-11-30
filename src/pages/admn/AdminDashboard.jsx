@@ -16,6 +16,7 @@ import TypetoberCouponsTab from "./TypetoberCouponsTab";
 import PlatformReportTab from "./PlatformReportTab";
 import SuccessMetricsTab from "./SuccessMetricsTab";
 import PaymentsTab from "./PaymentsTab";
+import ProfileFactsTab from "./ProfileFactsTab";
 import { supabaseAdmin, callAdminApi } from "../../supabaseAdminClient";
 import { useNavigate } from "react-router-dom";
 import {
@@ -1599,6 +1600,7 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
     { id: "evolve-reviews", label: "evolve portfolio reviews" },
     { id: "ai-profiles", label: "ai profiles" },
     { id: "user-ai-profiles", label: "user ai profiles" },
+    { id: "profile-facts", label: "profile facts" },
     { id: "mentorship-v2", label: "mentorship (individual)" },
     { id: "events", label: "events" },
     { id: "verification", label: "verification" },
@@ -2812,6 +2814,9 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
 
         {/* AI profiles users built themselves in the app (not team-generated) */}
         {activeTab === "user-ai-profiles" && !isAnantAdmin && <UserAIProfilesTab />}
+
+        {/* facts-first track: AI-extracted facts + evidence, team ticks ✓/✗ — ProfileFactsTab.jsx */}
+        {activeTab === "profile-facts" && !isAnantAdmin && <ProfileFactsTab />}
 
         {/* Individual mentorship (mentorship_enrollments etc.) — separate,
             isolated flow from the batch tabs above. Self-contained, same

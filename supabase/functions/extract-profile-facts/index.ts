@@ -1,0 +1,520 @@
+// Profile Facts — pulls plain, checkable FACTS out of a user's resume +
+// portfolio (already scraped into profiles.extracted_profile by
+// extract-profile-data — nothing is re-scraped here). Every fact comes with
+// where it was found, the exact evidence text, and how the AI decided, so
+// the team can tick correct / wrong in the admin "profile facts" tab.
+//
+// Separate from analyze-profile-data on purpose: the live AI profile is
+// untouched. Reading logic (text budgets, labelled images, PDFs via the
+// Files API, linked work) mirrors that function so both see the same input.
+//
+// Admin-only: the caller's Supabase session must belong to an admin_users
+// email. Writes one row to profile_facts per run.
+
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { encode as encodeBase64 } from "https://deno.land/std@0.168.0/encoding/base64.ts";
+
+const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY") ?? "";
+const MISTRAL_API_KEY = Deno.env.get("MISTRAL_API_KEY") ?? "";
+const GEMINI_MODEL = Deno.env.get("FACTS_GEMINI_MODEL") ?? Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
+const MISTRAL_MODEL = Deno.env.get("MISTRAL_MODEL") ?? "mistral-small-latest";
+const AI_PROVIDER = (Deno.env.get("AI_PROVIDER") ?? "auto").toLowerCase();
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
+
+const SERVICE_ROLE_KEY = (() => {
+  const legacy = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (legacy) return legacy;
+  const newKeys = Deno.env.get("SUPABASE_SECRET_KEYS") ?? "";
+  if (newKeys) {
+    try {
+      const parsed = JSON.parse(newKeys);
+      return parsed?.service_role ?? parsed?.v1?.service_role ?? "";
+    } catch { return ""; }
+  }
+  return "";
+})();
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+const DB_HEADERS = {
+  "apikey": SERVICE_ROLE_KEY,
+  "Authorization": `Bearer ${SERVICE_ROLE_KEY}`,
+  "Content-Type": "application/json",
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+
+const MAX_IMAGES_GEMINI = 14;
+const MAX_IMAGES_MISTRAL = 8;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_TOTAL_IMAGE_BYTES = 14 * 1024 * 1024;
+const TEXT_BUDGET = { portfolio: 16000, resume: 10000, outlinks: 10000 };
+const OUTLINK_TEXT_CHARS = 2500;
+const MAX_PDF_BYTES = 50 * 1024 * 1024;
+
+type ExtractedProfile = {
+  portfolio?: { source_url?: string; file?: boolean; is_pdf?: boolean; pages?: Array<{ text?: string; url?: string; screenshot_urls?: string[] }>; note?: string };
+  resume?: { source_url?: string; file?: boolean; is_pdf?: boolean; text?: string; note?: string };
+  outlinks?: Array<{ url: string; type: string; found_in?: string; status: string; title?: string | null; text?: string; image_urls?: string[]; note?: string }>;
+  outlinks_summary?: Record<string, number>;
+};
+
+/* ── auth: caller must be an Evolve admin ───────────────────────────────── */
+
+async function callerIsAdmin(req: Request): Promise<{ ok: boolean; email?: string }> {
+  const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!token) return { ok: false };
+  const u = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SERVICE_ROLE_KEY, Authorization: `Bearer ${token}` } });
+  if (!u.ok) return { ok: false };
+  const user = await u.json();
+  const email = String(user?.email ?? "").toLowerCase();
+  if (!email || !user?.email_confirmed_at) return { ok: false };
+  const a = await fetch(`${SUPABASE_URL}/rest/v1/admin_users?email=eq.${encodeURIComponent(email)}&select=email`, { headers: DB_HEADERS });
+  const rows = a.ok ? await a.json() : [];
+  return { ok: Array.isArray(rows) && rows.length > 0, email };
+}
+
+async function dbFetchProfile(userId: string): Promise<Record<string, unknown> | null> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${userId}&select=extracted_profile,email,name`, { headers: DB_HEADERS });
+  if (!res.ok) return null;
+  const rows = await res.json();
+  return Array.isArray(rows) && rows.length ? rows[0] : null;
+}
+
+/* ── input: same as analyze-profile-data ────────────────────────────────── */
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[…truncated]` : s);
+
+function buildRawText(extracted: ExtractedProfile): string {
+  const portfolio: string[] = [];
+  for (const p of extracted?.portfolio?.pages ?? []) if (p.text) portfolio.push(`--- Portfolio page: ${p.url} ---\n${p.text}`);
+  if (extracted?.portfolio?.note) portfolio.push(`Portfolio note: ${extracted.portfolio.note}`);
+  const resume: string[] = [];
+  if (extracted?.resume?.text) resume.push(`--- Resume ---\n${extracted.resume.text}`);
+  if (extracted?.resume?.note) resume.push(`Resume note: ${extracted.resume.note}`);
+  const parts = [clip(portfolio.join("\n\n"), TEXT_BUDGET.portfolio), clip(resume.join("\n\n"), TEXT_BUDGET.resume)];
+  const outlinks = extracted?.outlinks ?? [];
+  if (outlinks.length) {
+    const lines = [`--- Linked work: links found in the resume/portfolio, each one opened by the system ---`];
+    outlinks.forEach((o, i) => {
+      lines.push(
+        [
+          `[L${i + 1}] ${o.type} — ${o.url}`,
+          `Found in: ${o.found_in ?? "?"} | Status: ${o.status}${o.note ? ` (${o.note})` : ""}`,
+          o.title ? `Title: ${o.title}` : "",
+          o.text ? clip(o.text, OUTLINK_TEXT_CHARS) : "",
+        ].filter(Boolean).join("\n"),
+      );
+    });
+    parts.push(clip(lines.join("\n\n"), TEXT_BUDGET.outlinks));
+  }
+  return parts.filter((p) => p.trim()).join("\n\n");
+}
+
+type LabeledImage = { url: string; label: string };
+function collectImages(extracted: ExtractedProfile, cap: number): LabeledImage[] {
+  const groups: LabeledImage[][] = [];
+  for (const p of extracted?.portfolio?.pages ?? []) {
+    const urls = p.screenshot_urls ?? [];
+    if (urls.length) groups.push(urls.map((url, i) => ({ url, label: `Portfolio page ${p.url} — screenshot ${i + 1}` })));
+  }
+  (extracted?.outlinks ?? []).forEach((o, i) => {
+    const urls = o.status === "opened" ? o.image_urls ?? [] : [];
+    if (urls.length) groups.push(urls.map((url, j) => ({ url, label: `Linked work [L${i + 1}] ${o.title || o.url} (${o.type}) — image ${j + 1}` })));
+  });
+  const out: LabeledImage[] = [];
+  for (let round = 0; out.length < cap && groups.some((g) => g.length > round); round++) {
+    for (const g of groups) {
+      if (out.length >= cap) break;
+      if (g[round]) out.push(g[round]);
+    }
+  }
+  return out;
+}
+
+function collectPdfDocs(extracted: ExtractedProfile): Array<{ label: string; url: string }> {
+  const docs: Array<{ label: string; url: string }> = [];
+  const isPdfFile = (x?: { source_url?: string; file?: boolean; is_pdf?: boolean }) =>
+    !!x?.source_url && (x.is_pdf ?? /\.pdf(\?|$)/i.test(x.source_url)) && (x.file ?? x.source_url.includes("/storage/v1/object/"));
+  if (isPdfFile(extracted?.resume)) docs.push({ label: "Resume (PDF)", url: extracted.resume!.source_url! });
+  if (isPdfFile(extracted?.portfolio)) docs.push({ label: "Portfolio (PDF)", url: extracted.portfolio!.source_url! });
+  return docs;
+}
+
+async function pdfToPart(doc: { label: string; url: string }): Promise<unknown | null> {
+  try {
+    const src = await fetch(doc.url);
+    const size = Number(src.headers.get("content-length") || 0);
+    if (!src.ok || !src.body || !size || size > MAX_PDF_BYTES) {
+      await src.body?.cancel();
+      return null;
+    }
+    const start = await fetch(`https://generativelanguage.googleapis.com/upload/v1beta/files?key=${GEMINI_API_KEY}`, {
+      method: "POST",
+      headers: {
+        "X-Goog-Upload-Protocol": "resumable",
+        "X-Goog-Upload-Command": "start",
+        "X-Goog-Upload-Header-Content-Length": String(size),
+        "X-Goog-Upload-Header-Content-Type": "application/pdf",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ file: { display_name: doc.label } }),
+    });
+    const uploadUrl = start.headers.get("x-goog-upload-url");
+    if (!start.ok || !uploadUrl) {
+      await src.body.cancel();
+      return null;
+    }
+    const done = await fetch(uploadUrl, {
+      method: "POST",
+      headers: { "Content-Length": String(size), "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" },
+      body: src.body,
+    });
+    if (!done.ok) return null;
+    const uri = (await done.json())?.file?.uri;
+    return uri ? { fileData: { mimeType: "application/pdf", fileUri: uri } } : null;
+  } catch {
+    return null;
+  }
+}
+
+type LoadedImage = { label: string; mimeType: string; data: string; bytes: number };
+async function imageToInlineData(img: LabeledImage): Promise<LoadedImage | null> {
+  try {
+    const res = await fetch(img.url);
+    if (!res.ok) return null;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > MAX_IMAGE_BYTES) return null;
+    return { label: img.label, mimeType: (res.headers.get("content-type") || "image/png").split(";")[0], data: encodeBase64(bytes), bytes: bytes.length };
+  } catch {
+    return null;
+  }
+}
+async function loadImages(list: LabeledImage[]): Promise<LoadedImage[]> {
+  const loaded = await Promise.all(list.map(imageToInlineData));
+  const out: LoadedImage[] = [];
+  let total = 0;
+  for (const img of loaded) {
+    if (!img || total + img.bytes > MAX_TOTAL_IMAGE_BYTES) continue;
+    total += img.bytes;
+    out.push(img);
+  }
+  return out;
+}
+
+/* ── the facts prompt + schema ──────────────────────────────────────────── */
+
+const SYSTEM_PROMPT = `You extract FACTS about a designer from their resume and portfolio for Evolve, a design education platform. A human reviewer will check every fact against the source, so your job is accuracy and traceability — not judgement, not flattery, not filling gaps.
+
+Hard rules:
+1. Only report what the source actually contains. If something isn't there, set status "not_found" and leave value, source and evidence empty. An empty answer is always better than a guess.
+2. "evidence" is the EXACT text from the source (copy it, max ~200 characters), or for something only visible in an image, a short literal description of what the image shows ("Headshot photo at top of About page"). Never paraphrase into evidence.
+3. "source" names where you found it, using the labels in the input: "Resume", "Resume (PDF)", "Portfolio (PDF)", "Portfolio page <url>", "Linked work [L3]", or the image label. One source per fact; pick the clearest.
+4. "status": stated = written explicitly; calculated = worked out from stated facts (show the working in reasoning); inferred = a reasoned read of the evidence (explain why in reasoning); not_found = absent.
+5. "reasoning": one short sentence on how you decided. For calculated values, show the arithmetic.
+6. NEVER infer age, date of birth or gender from a photo, a name, pronoun-free writing, graduation years or anything else. Report them only if the person states them outright (e.g. "DOB: 12/03/2001", "she/her" in a bio, "Age 24"). Otherwise not_found.
+7. Books read: only books the person explicitly says they read/recommend. Articles written: only pieces the person authored (blog posts, Medium, publications) — not case studies on their own portfolio unless presented as articles.
+8. URLs: only URLs that literally appear in the source. Never construct or guess a URL.
+9. Clients: list every named organisation the person did work FOR. Mark the relationship honestly: client (paid/real external client or freelance), employer (company they worked at), academic_brief (college/course project for a brand), personal_concept (self-initiated / redesign concept / no real engagement), unclear.
+10. Dates: copy them as written. Use the current date given in the input for "Present".
+11. Years in industry: count real professional work only. full_time_years = full-time roles; internship_years = internships/apprenticeships; freelance_years = freelance/contract. Overlapping periods are not double-counted. Education and college projects don't count. Show the working.
+12. Team work: "Team" if the work shows collaboration (worked with devs/PMs/designers, team projects), "Solo" if every project is individual, "Both" if mixed. Cite the evidence.
+13. Design field: choose from — UX/UI Design, Product Design, Interaction Design, Visual / Graphic Design, Brand / Identity Design, Motion Design, Illustration, Industrial / Product Design, Space / Interior Design, Architecture, Fashion / Textile Design, Game Design, Other. Give primary first, then secondary if clearly present, as "Primary; Secondary".
+14. Sector: from the clients and projects, which of B2B, B2C, D2C, B2B2C, Government / Non-profit the work serves — comma-separated, most common first. "Not clear" if you can't tell.
+15. Personal statement: their own summary/bio/about text, copied as written (trim to ~400 characters).`;
+
+const FACT = (description: string) => ({
+  type: "OBJECT",
+  description,
+  properties: {
+    value: { type: "STRING", description: "The fact itself. Empty string if not_found." },
+    status: { type: "STRING", enum: ["stated", "calculated", "inferred", "not_found"] },
+    source: { type: "STRING", description: "Where it was found (input label). Empty if not_found." },
+    evidence: { type: "STRING", description: "Exact source text (or literal image description). Empty if not_found." },
+    reasoning: { type: "STRING", description: "One short sentence: how this was decided." },
+  },
+  required: ["value", "status", "source", "evidence", "reasoning"],
+});
+const LIST = (description: string, props: Record<string, unknown>, required: string[]) => ({
+  type: "ARRAY",
+  description,
+  items: {
+    type: "OBJECT",
+    properties: {
+      ...props,
+      source: { type: "STRING", description: "Where it was found (input label)." },
+      evidence: { type: "STRING", description: "Exact source text, max ~200 chars." },
+    },
+    required: [...required, "source", "evidence"],
+  },
+});
+const S = { type: "STRING" };
+
+const RESPONSE_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    name: FACT("Full name as written in the resume header or portfolio."),
+    email: FACT("Email address written in the resume/portfolio."),
+    photo: FACT("Is there a photo/avatar of the person? value = where (e.g. 'Headshot on portfolio About page'); not_found if none."),
+    personal_statement: FACT("Their own bio / summary / about text, copied as written."),
+    age: FACT("Only if explicitly stated. Never inferred."),
+    dob: FACT("Date of birth, only if explicitly stated. Never inferred."),
+    gender: FACT("Only if explicitly stated (e.g. pronouns in a bio). Never inferred from name or photo."),
+    location: FACT("City / country they're based in, as written."),
+    work: LIST(
+      "Every work role, most recent first.",
+      {
+        title: S,
+        organisation: S,
+        kind: { type: "STRING", enum: ["full_time", "internship", "freelance", "part_time", "other"] },
+        start: S,
+        end: { type: "STRING", description: "As written, or 'Present'." },
+        summary: { type: "STRING", description: "What they did, max 20 words." },
+      },
+      ["title", "organisation", "kind", "start", "end", "summary"],
+    ),
+    education: LIST(
+      "Degrees, diplomas and courses of study, most recent first.",
+      { qualification: S, institution: S, field: S, start: S, end: S },
+      ["qualification", "institution", "field", "start", "end"],
+    ),
+    certifications: LIST("Certifications, online courses, awards with an issuer.", { name: S, issuer: S, year: S }, ["name", "issuer", "year"]),
+    experience: {
+      type: "OBJECT",
+      description: "Years in the industry, from the work list only.",
+      properties: {
+        full_time_years: { type: "NUMBER" },
+        internship_years: { type: "NUMBER" },
+        freelance_years: { type: "NUMBER" },
+        reasoning: { type: "STRING", description: "The arithmetic, e.g. 'Acme Jun 2023–Present = 1.4y FT; Beta intern 6 mo = 0.5y'." },
+        source: S,
+        evidence: S,
+      },
+      required: ["full_time_years", "internship_years", "freelance_years", "reasoning", "source", "evidence"],
+    },
+    ai_level: FACT("Your own read: Beginner, Intermediate or Experienced, with reasoning. (Compared against Evolve's rule — not used as truth.)"),
+    clients: LIST(
+      "Every named organisation they did work for.",
+      {
+        name: S,
+        url: { type: "STRING", description: "Only if the URL appears in the source, else empty." },
+        project: { type: "STRING", description: "What they did for them, max 12 words." },
+        relationship: { type: "STRING", enum: ["client", "employer", "academic_brief", "personal_concept", "unclear"] },
+      },
+      ["name", "url", "project", "relationship"],
+    ),
+    testimonials: LIST("Quotes about them from other people.", { quote: S, author: S, author_role: S }, ["quote", "author", "author_role"]),
+    team_work: FACT("Team / Solo / Both, with evidence."),
+    social_links: LIST("Social / professional profile links that appear in the source.", { platform: S, url: S }, ["platform", "url"]),
+    books: LIST("Books they explicitly say they read or recommend.", { title: S, author: S }, ["title", "author"]),
+    articles: LIST("Articles / blog posts they authored.", { title: S, url: S, publication: S }, ["title", "url", "publication"]),
+    design_field: FACT("'Primary; Secondary' from the fixed list."),
+    sector: FACT("B2B / B2C / D2C / B2B2C / Government / Non-profit — comma-separated, or 'Not clear'."),
+    tools: LIST(
+      "Tools and software they use.",
+      { name: S, category: { type: "STRING", enum: ["design", "prototyping", "3d", "code", "research", "ai", "office", "other"] } },
+      ["name", "category"],
+    ),
+  },
+  required: [
+    "name", "email", "photo", "personal_statement", "age", "dob", "gender", "location", "work", "education", "certifications",
+    "experience", "ai_level", "clients", "testimonials", "team_work", "social_links", "books", "articles", "design_field", "sector", "tools",
+  ],
+};
+
+/* ── providers (same fallback pattern as analyze-profile-data) ──────────── */
+
+type ProviderInput = { rawText: string; images: LoadedImage[]; pdfDocs: Array<{ label: string; url: string }> };
+type ProviderResult = { ok: true; facts: Record<string, unknown>; model: string; imagesUsed: number; documentsUsed: string[] } | { ok: false; error: string };
+
+const contentIntro = (rawText: string) =>
+  `TODAY'S DATE: ${new Date().toISOString().slice(0, 10)}\n\nRESUME & PORTFOLIO CONTENT:\n\n${rawText || "(no text could be extracted — read the attached documents)"}`;
+const docNote = (label: string) => `--- Attached document: ${label}. Read every page, including text that only appears inside images. ---`;
+const imageNote = (label: string) => `[Image — ${label}]`;
+const FINAL_ASK = "Extract the facts now. Follow the hard rules: evidence copied exactly, not_found when absent, never infer age/DOB/gender.";
+
+function parseJsonOutput(raw: string): Record<string, unknown> | null {
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  try {
+    const v = JSON.parse(cleaned);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+async function runGemini(input: ProviderInput): Promise<ProviderResult> {
+  if (!GEMINI_API_KEY) return { ok: false, error: "GEMINI_API_KEY not set" };
+  const images = input.images.slice(0, MAX_IMAGES_GEMINI);
+  const pdfParts = await Promise.all(input.pdfDocs.map(pdfToPart));
+  const docs = input.pdfDocs.map((d, i) => ({ ...d, part: pdfParts[i] })).filter((d) => d.part);
+  const parts: unknown[] = [
+    { text: contentIntro(input.rawText) },
+    ...docs.flatMap((d) => [{ text: docNote(d.label) }, d.part]),
+    ...images.flatMap((img) => [{ text: imageNote(img.label) }, { inlineData: { mimeType: img.mimeType, data: img.data } }]),
+    { text: FINAL_ASK },
+  ];
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents: [{ role: "user", parts }],
+        generationConfig: { temperature: 0.1, maxOutputTokens: 12000, responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
+      }),
+    });
+    if (!res.ok) return { ok: false, error: `Gemini ${res.status}: ${(await res.text()).slice(0, 300)}` };
+    const data = await res.json();
+    const raw: string = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+    if (!raw) return { ok: false, error: `Gemini returned no text (reason: ${data?.candidates?.[0]?.finishReason ?? data?.promptFeedback?.blockReason ?? "unknown"})` };
+    const facts = parseJsonOutput(raw);
+    if (!facts) return { ok: false, error: `Gemini JSON parse failed: ${raw.slice(0, 200)}` };
+    return { ok: true, facts, model: GEMINI_MODEL, imagesUsed: images.length, documentsUsed: docs.map((d) => d.label) };
+  } catch (err) {
+    return { ok: false, error: `Gemini request failed: ${(err as Error).message}` };
+  }
+}
+
+// deno-lint-ignore no-explicit-any
+function toJsonSchema(node: any): Record<string, unknown> {
+  const type = String(node?.type || "").toLowerCase();
+  const out: Record<string, unknown> = {};
+  if (node?.description) out.description = node.description;
+  if (node?.enum) out.enum = node.nullable ? [...node.enum, null] : node.enum;
+  if (type === "object") {
+    const props: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(node.properties ?? {})) props[k] = toJsonSchema(v);
+    out.properties = props;
+    out.required = Object.keys(props);
+    out.additionalProperties = false;
+  } else if (type === "array") {
+    out.items = toJsonSchema(node.items);
+  }
+  out.type = node?.nullable ? [type, "null"] : type;
+  return out;
+}
+const MISTRAL_SCHEMA = toJsonSchema(RESPONSE_SCHEMA);
+
+async function runMistral(input: ProviderInput): Promise<ProviderResult> {
+  if (!MISTRAL_API_KEY) return { ok: false, error: "MISTRAL_API_KEY not set" };
+  const images = input.images.slice(0, MAX_IMAGES_MISTRAL);
+  const content = [
+    { type: "text", text: contentIntro(input.rawText) },
+    ...input.pdfDocs.flatMap((d) => [{ type: "text", text: docNote(d.label) }, { type: "document_url", document_url: d.url }]),
+    ...images.flatMap((img) => [{ type: "text", text: imageNote(img.label) }, { type: "image_url", image_url: `data:${img.mimeType};base64,${img.data}` }]),
+    { type: "text", text: FINAL_ASK },
+  ];
+  const send = (responseFormat: unknown, system: string) =>
+    fetch("https://api.mistral.ai/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${MISTRAL_API_KEY}` },
+      body: JSON.stringify({
+        model: MISTRAL_MODEL,
+        temperature: 0.1,
+        max_tokens: 12000,
+        response_format: responseFormat,
+        messages: [{ role: "system", content: system }, { role: "user", content }],
+      }),
+    });
+  try {
+    let res = await send({ type: "json_schema", json_schema: { name: "profile_facts", schema: MISTRAL_SCHEMA, strict: true } }, SYSTEM_PROMPT);
+    if (res.status === 400 || res.status === 422) {
+      const strictErr = (await res.text()).slice(0, 300);
+      if (/invalid_model/i.test(strictErr)) return { ok: false, error: `Mistral model "${MISTRAL_MODEL}" isn't available — set MISTRAL_MODEL. ${strictErr}` };
+      res = await send({ type: "json_object" }, `${SYSTEM_PROMPT}\n\nReturn ONLY one JSON object matching this JSON Schema exactly:\n${JSON.stringify(MISTRAL_SCHEMA)}`);
+      if (!res.ok) return { ok: false, error: `Mistral ${res.status}: ${(await res.text()).slice(0, 300)} (strict attempt: ${strictErr})` };
+    }
+    if (!res.ok) return { ok: false, error: `Mistral ${res.status}: ${(await res.text()).slice(0, 300)}` };
+    const data = await res.json();
+    const msg = data?.choices?.[0]?.message?.content;
+    const raw = typeof msg === "string" ? msg : Array.isArray(msg) ? msg.map((p: { text?: string }) => p?.text ?? "").join("") : "";
+    if (!raw) return { ok: false, error: `Mistral returned no text (finish_reason: ${data?.choices?.[0]?.finish_reason ?? "unknown"})` };
+    const facts = parseJsonOutput(raw);
+    if (!facts) return { ok: false, error: `Mistral JSON parse failed: ${raw.slice(0, 200)}` };
+    return { ok: true, facts, model: MISTRAL_MODEL, imagesUsed: images.length, documentsUsed: input.pdfDocs.map((d) => d.label) };
+  } catch (err) {
+    return { ok: false, error: `Mistral request failed: ${(err as Error).message}` };
+  }
+}
+
+function providerOrder(requested: unknown): Array<"gemini" | "mistral"> {
+  const want = String(requested || AI_PROVIDER).toLowerCase();
+  if (want === "gemini") return ["gemini"];
+  if (want === "mistral") return ["mistral"];
+  const order: Array<"gemini" | "mistral"> = [];
+  if (GEMINI_API_KEY) order.push("gemini");
+  if (MISTRAL_API_KEY) order.push("mistral");
+  return order;
+}
+
+/* ── handler ────────────────────────────────────────────────────────────── */
+
+serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  try {
+    const admin = await callerIsAdmin(req);
+    if (!admin.ok) return json({ error: "admins only" }, 403);
+
+    const body = await req.json().catch(() => ({}));
+    const userId = String(body.user_id ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(userId)) return json({ error: "user_id is required" }, 400);
+
+    const profile = await dbFetchProfile(userId);
+    const extracted = profile?.extracted_profile as ExtractedProfile | undefined;
+    if (!extracted) return json({ error: "No scraped resume/portfolio for this user yet — build their AI profile once first." }, 404);
+
+    const rawText = buildRawText(extracted);
+    const pdfDocs = collectPdfDocs(extracted);
+    const images = await loadImages(collectImages(extracted, MAX_IMAGES_GEMINI));
+    if (!rawText.trim() && !images.length && !pdfDocs.length) return json({ error: "Nothing readable in this user's resume/portfolio." }, 400);
+
+    const order = providerOrder(body.provider);
+    if (!order.length) return json({ error: "No AI provider configured — set GEMINI_API_KEY and/or MISTRAL_API_KEY" }, 500);
+
+    const input: ProviderInput = { rawText, images, pdfDocs };
+    const errors: string[] = [];
+    let ok: Extract<ProviderResult, { ok: true }> | null = null;
+    let provider = "";
+    for (const p of order) {
+      const r = p === "gemini" ? await runGemini(input) : await runMistral(input);
+      if (r.ok) {
+        ok = r;
+        provider = p;
+        break;
+      }
+      errors.push(`${p}: ${r.error}`);
+    }
+    if (!ok) return json({ error: "AI extraction failed", details: errors }, 502);
+
+    // what the AI actually got to read — shown at the top of the facts page,
+    // so "it missed X" can be told apart from "it never saw X"
+    const sources = {
+      resume: extracted.resume?.source_url ? { url: extracted.resume.source_url, text_chars: extracted.resume.text?.length ?? 0, note: extracted.resume.note ?? null } : null,
+      portfolio: extracted.portfolio?.source_url
+        ? {
+          url: extracted.portfolio.source_url,
+          pages: (extracted.portfolio.pages ?? []).map((p) => ({ url: p.url, text_chars: p.text?.length ?? 0, screenshots: p.screenshot_urls?.length ?? 0 })),
+          note: extracted.portfolio.note ?? null,
+        }
+        : null,
+      linked_work: (extracted.outlinks ?? []).map((o) => ({ url: o.url, type: o.type, status: o.status })),
+      documents_read: ok.documentsUsed,
+      images_read: ok.imagesUsed,
+      fallback_errors: errors,
+    };
+
+    const ins = await fetch(`${SUPABASE_URL}/rest/v1/profile_facts`, {
+      method: "POST",
+      headers: { ...DB_HEADERS, "Prefer": "return=representation" },
+      body: JSON.stringify({ user_id: userId, facts: ok.facts, sources, provider, model: ok.model, created_by_email: admin.email }),
+    });
+    if (!ins.ok) return json({ error: `couldn't save facts: ${(await ins.text()).slice(0, 300)}` }, 500);
+    const [row] = await ins.json();
+    return json({ success: true, row });
+  } catch (err) {
+    return json({ error: (err as Error).message ?? "unknown error" }, 500);
+  }
+});
