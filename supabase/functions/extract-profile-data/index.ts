@@ -76,7 +76,7 @@ async function dbUpdate(userId: string, payload: Record<string, unknown>): Promi
 
 async function dbFetchProfile(userId: string): Promise<Record<string, unknown> | null> {
   const res = await fetch(
-    `${SUPABASE_URL}/rest/v1/profiles?id=eq.${userId}&select=portfolio_link,portfolio_file_url,resume_link,resume_file_url`,
+    `${SUPABASE_URL}/rest/v1/profiles?id=eq.${userId}&select=portfolio_link,portfolio_file_url,resume_link,resume_file_url,name`,
     { headers: DB_HEADERS }
   );
   if (!res.ok) return null;
@@ -245,6 +245,99 @@ function urlsInText(text: string): string[] {
   return Array.from(out);
 }
 
+/* ── Contact / social links + profile-photo candidates, harvested from the
+   WHOLE page — the untruncated rendered markdown plus the raw HTML. Footers
+   and icon/label-only links ("EMAIL · LINKEDIN · INSTAGRAM", phone/mail
+   icons) often fall outside the kept text snippet, or show no URL at all in
+   the visible text, so they're kept here separately. ── */
+
+const SOCIAL_HOSTS: Array<[RegExp, string]> = [
+  [/(^|\.)linkedin\.com$/, "LinkedIn"],
+  [/(^|\.)instagram\.com$/, "Instagram"],
+  [/(^|\.)(twitter|x)\.com$/, "X / Twitter"],
+  [/(^|\.)behance\.net$/, "Behance"],
+  [/(^|\.)dribbble\.com$/, "Dribbble"],
+  [/(^|\.)github\.com$/, "GitHub"],
+  [/(^|\.)medium\.com$/, "Medium"],
+  [/(^|\.)substack\.com$/, "Substack"],
+  [/(^|\.)(youtube\.com|youtu\.be)$/, "YouTube"],
+  [/(^|\.)vimeo\.com$/, "Vimeo"],
+  [/(^|\.)threads\.net$/, "Threads"],
+  [/(^|\.)facebook\.com$/, "Facebook"],
+  [/(^|\.)pinterest\.(com|in)$/, "Pinterest"],
+  [/(^|\.)artstation\.com$/, "ArtStation"],
+  [/(^|\.)linktr\.ee$/, "Linktree"],
+  [/(^|\.)adplist\.org$/, "ADPList"],
+  [/(^|\.)topmate\.io$/, "Topmate"],
+];
+
+type ContactLinks = { emails: string[]; phones: string[]; socials: Array<{ platform: string; url: string }> };
+
+// visible = rendered text/markdown (plain emails count); html = raw page code
+// (only explicit mailto:/tel:/hrefs count — avoids picking up random strings)
+function harvestContacts(visible: string[], html: string[]): ContactLinks {
+  const emails = new Set<string>();
+  const phones = new Set<string>();
+  const socials = new Map<string, { platform: string; url: string }>();
+  const addEmail = (raw: string) => {
+    const e = decodeURIComponent(raw).trim().toLowerCase().replace(/[.,;:]+$/, "");
+    if (/^[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}$/.test(e) && !/\.(png|jpe?g|gif|webp|svg|avif)$/.test(e)) emails.add(e);
+  };
+  for (const s of [...visible, ...html]) {
+    if (!s) continue;
+    for (const m of s.matchAll(/mailto:([^"'?)\s<>\\]+)/gi)) addEmail(m[1]);
+    for (const m of s.matchAll(/tel:([+\d][\d\s().-]{6,20})/gi)) phones.add(m[1].trim().replace(/[^\d]+$/, ""));
+    for (const m of s.matchAll(/https?:\/\/[^\s"'<>()\\]+/gi)) {
+      try {
+        const u = new URL(m[0].replace(/[.,;:!?]+$/, ""));
+        const host = u.hostname.replace(/^www\./, "");
+        const hit = SOCIAL_HOSTS.find(([re]) => re.test(host));
+        // skip bare homepages and share/embed buttons — only real profile links
+        if (!hit || u.pathname === "/" || /\/(share|sharer|intent|embed|plugins|dialog)\b/i.test(u.pathname)) continue;
+        u.hash = "";
+        u.search = "";
+        const key = u.href.replace(/\/$/, "").toLowerCase();
+        if (!socials.has(key)) socials.set(key, { platform: hit[1], url: u.href });
+      } catch { /* not a URL */ }
+    }
+  }
+  for (const s of visible) {
+    for (const m of (s || "").matchAll(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi)) addEmail(m[0]);
+  }
+  return { emails: [...emails].slice(0, 10), phones: [...phones].slice(0, 5), socials: [...socials.values()].slice(0, 20) };
+}
+
+type PhotoCandidate = { url: string; alt: string; page: string; score: number };
+
+// images whose alt text / filename suggests a photo of the person
+function harvestPhotoCandidates(markdown: string, html: string, pageUrl: string, nameTokens: string[]): PhotoCandidate[] {
+  const base = new URL(pageUrl);
+  const out: PhotoCandidate[] = [];
+  const consider = (rawSrc: string, alt: string, bonus = 0) => {
+    const url = absoluteUrl(rawSrc.replace(/&amp;/g, "&"), base);
+    if (!url || /\.svg(\?|$)/i.test(url) || /logo|icon|favicon|sprite/i.test(url + " " + alt)) return;
+    // alt text + the image's own path — never the hostname, which often
+    // contains the person's name (ishanportfolio.vercel.app) and would match
+    // every image on the site
+    const u = new URL(url);
+    let path = u.pathname + u.search;
+    try { path = decodeURIComponent(path); } catch { /* keep raw */ }
+    const hay = `${alt} ${path}`.toLowerCase();
+    let score = bonus;
+    if (/\b(me|myself|profile|portrait|headshot|avatar|selfie|about[- _]?me|my[- _]?photo|dp|pfp)\b/.test(hay)) score += 3;
+    if (nameTokens.some((t) => t.length > 2 && hay.includes(t))) score += 2;
+    if (score > 0) out.push({ url, alt: alt.slice(0, 120), page: pageUrl, score });
+  };
+  for (const m of (markdown || "").matchAll(/!\[([^\]]*)\]\(([^)\s]+)/g)) consider(m[2], m[1]);
+  for (const m of (html || "").matchAll(/<img\b[^>]*>/gi)) {
+    const tag = m[0];
+    const src = tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i)?.[1];
+    const alt = tag.match(/\balt\s*=\s*["']([^"']*)["']/i)?.[1] ?? "";
+    if (src) consider(src, alt);
+  }
+  return out;
+}
+
 // Jina's pageshot mode is the one renderer that actually gets past Behance/
 // Dribbble's bot-block (confirmed — Browserless and Microlink both got 403).
 // It has no scroll-position control (stateless, one render per request), so
@@ -326,6 +419,8 @@ type RenderResult = {
   images: string[];
   title: string | null;
   renderedWith: string;
+  fullText: string; // untruncated rendered markdown ("" on plain fallback)
+  html: string; // raw HTML when the plain fallback was used ("" otherwise)
 };
 
 async function fetchRendered(url: string, linkBudget: number): Promise<RenderResult> {
@@ -365,6 +460,8 @@ async function fetchRendered(url: string, linkBudget: number): Promise<RenderRes
       images: harvested.images,
       title: body.match(/^Title:\s*(.+)$/m)?.[1]?.trim() || null,
       renderedWith: "headless-rendered (r.jina.ai)",
+      fullText: body,
+      html: "",
     };
   } catch (err) {
     clearTimeout(t);
@@ -382,6 +479,8 @@ async function fetchRendered(url: string, linkBudget: number): Promise<RenderRes
       images: harvested.images,
       title: plain.html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim() || null,
       renderedWith: `plain fetch — headless render failed (${reason})`,
+      fullText: "",
+      html: plain.html,
     };
   }
 }
@@ -1111,11 +1210,29 @@ serve(async (req) => {
         pages[i].screenshot_debug = s.debug;
       }));
 
+      // contact/social links + photo candidates from the whole page code — the
+      // raw HTML of every page (fetched alongside, cheap) plus the untruncated
+      // render, so footer links survive even when the kept text was cut short
+      // or the link is only an icon / a bare "LINKEDIN" label
+      const htmls = await Promise.all(
+        rendered.map((p) => (p.html ? Promise.resolve(p.html) : fetchPagePlain(p.url).then((r) => (r.ok ? r.html : "")))),
+      );
+      const contactLinks = harvestContacts(rendered.map((p) => p.fullText || p.text), htmls);
+      const nameTokens = String(profile.name || "").toLowerCase().split(/\s+/).filter(Boolean);
+      const photoCandidates = rendered
+        .flatMap((p, i) => harvestPhotoCandidates(p.fullText, htmls[i], p.url, nameTokens))
+        .sort((a, b) => b.score - a.score)
+        .filter((c, i, all) => all.findIndex((x) => x.url === c.url) === i)
+        .slice(0, 4)
+        .map(({ url, alt, page }) => ({ url, alt, page }));
+
       result.portfolio = {
         source_url: baseUrl,
         pages,
         pages_found: pages.length,
         rendered_with: base.renderedWith,
+        contact_links: contactLinks,
+        photo_candidates: photoCandidates,
         note: singlePageOnly
           ? "This is a shared platform (Behance/Dribbble/Figma) — only the submitted page was captured directly; projects linked from it are opened in the linked-work pass."
           : undefined,

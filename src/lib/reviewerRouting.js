@@ -1,39 +1,23 @@
-// Routes a Portfolio Review booking to the right reviewer's Calendly link
-// based on the learner's stream. `stream` isn't a closed enum — chips
-// suggest DISCIPLINE_VALUES (see src/pages/Onboarding/questions.js) but the
-// learner can type anything ("B.Des Interaction Design", "Spatial Design",
-// ...), so routing matches on keywords/phrases rather than an exact list.
+// Every Portfolio Review booking goes through one shared Calendly link.
+// Ops hands each booking to the reviewer that getReviewerForStream picks
+// (the same table below), so the "Your reviewer" card on the
+// booking-confirmed screen matches the mentor who actually joins.
+//
+// `stream` isn't a closed enum: chips suggest DISCIPLINE_VALUES (see
+// src/pages/Onboarding/questions.js) but learners can type anything
+// ("B.Des Interaction Design", "Spatial Design", ...), so routing matches
+// keywords rather than an exact list.
 const CALENDLY_URL = "https://calendly.com/evolvedesignacademy/portfolioreview";
-const CALENDLY_URL_ARCHITECTURE_SPACE =
-  "https://calendly.com/evolveportfolioreview/30min";
 
-// Every keyword here routes to CALENDLY_URL_ARCHITECTURE_SPACE; anything
-// that doesn't match falls back to the default CALENDLY_URL (which already
-// covers interaction/visual communication/product design and everything
-// else not listed below).
-const ARCHITECTURE_SPACE_KEYWORDS = [
-  "architecture design",
-  "architecture",
-  "moving images",
-  "space design"
-];
-
-function isArchitectureOrSpaceStream(stream) {
-  const text = (stream || "").trim().toLowerCase();
-  if (!text) return false;
-  return ARCHITECTURE_SPACE_KEYWORDS.some((kw) => text.includes(kw));
-}
-
+// `stream` is kept so callers don't change if per-stream links come back.
+// eslint-disable-next-line no-unused-vars
 export function getCalendlyUrlForStream(stream) {
-  return isArchitectureOrSpaceStream(stream)
-    ? CALENDLY_URL_ARCHITECTURE_SPACE
-    : CALENDLY_URL;
+  return CALENDLY_URL;
 }
 
 // The shared reviewer roster shown on the Portfolio Review marketing page's
-// "the panel" section — also the source for "who's my reviewer" on the
-// booking-confirmed screen (see getReviewerForStream below), so the two
-// never list different people.
+// "the panel" section, and the source for "who's my reviewer" on the
+// booking-confirmed screen, so the two never list different people.
 export const REVIEWERS = [
   {
     name: "Yagnesh Ahir",
@@ -72,31 +56,62 @@ export const REVIEWERS = [
   }
 ];
 
-// Architecture/moving images/space design streams always go to Param — the
-// only reviewer on the roster whose background actually fits. Every other
-// stream shares the general design roster (Sonam, Yagnesh, Sakshi, Anuj);
-// `seed` (e.g. the learner's user id) picks a stable one so the same person
-// keeps showing up for the same booking instead of reshuffling on refresh.
-const ARCHITECTURE_SPACE_REVIEWER = REVIEWERS.find(
-  (r) => r.name === "Paramdeep Singh Dayani"
-);
-const GENERAL_REVIEWERS = REVIEWERS.filter(
-  (r) => r.name !== "Paramdeep Singh Dayani"
-);
-
-function hashSeed(seed) {
-  const str = String(seed || "");
-  let h = 0;
-  for (let i = 0; i < str.length; i++) {
-    h = (h * 31 + str.charCodeAt(i)) >>> 0;
+// Stream keyword -> reviewer. Rules are checked top to bottom and the first
+// match wins, so a stream like "UI/UX & Product" goes to Sonam, not Yagnesh.
+// Anything unmatched (product, industrial, ceramic, blank, ...) goes to
+// DEFAULT_REVIEWER. Keep this in sync with the table ops uses.
+const STREAM_REVIEWER_RULES = [
+  {
+    reviewer: "Paramdeep Singh Dayani",
+    keywords: ["architecture", "space design", "spatial", "moving images", "interior"]
+  },
+  {
+    reviewer: "Sakshi Patki",
+    keywords: [
+      "visual",
+      "graphic",
+      "communication",
+      "branding",
+      "illustration",
+      "photography",
+      "film",
+      "animation"
+    ]
+  },
+  {
+    reviewer: "Sonam Gandhi",
+    keywords: ["ux", "ui", "interaction", "user experience", "user interface"]
+  },
+  {
+    reviewer: "Anuj Sharma",
+    keywords: ["fashion", "textile", "apparel", "accessor"]
   }
-  return h;
+];
+const DEFAULT_REVIEWER = "Yagnesh Ahir";
+
+function matchesKeyword(text, kw) {
+  // Short tokens like "ux"/"ui" must be whole words so "cuisine" or
+  // "build" don't route to Sonam.
+  if (kw.length <= 3) return new RegExp(`\\b${kw}\\b`).test(text);
+  return text.includes(kw);
 }
 
+function findReviewer(name) {
+  return REVIEWERS.find((r) => r.name === name);
+}
+
+// `seed` is no longer used (assignment is purely by stream) but kept so
+// existing callers don't break.
+// eslint-disable-next-line no-unused-vars
 export function getReviewerForStream(stream, seed) {
-  if (isArchitectureOrSpaceStream(stream)) return ARCHITECTURE_SPACE_REVIEWER;
-  const idx = hashSeed(seed) % GENERAL_REVIEWERS.length;
-  return GENERAL_REVIEWERS[idx];
+  const text = (stream || "").trim().toLowerCase();
+  if (text) {
+    const rule = STREAM_REVIEWER_RULES.find((r) =>
+      r.keywords.some((kw) => matchesKeyword(text, kw))
+    );
+    if (rule) return findReviewer(rule.reviewer);
+  }
+  return findReviewer(DEFAULT_REVIEWER);
 }
 
-export { CALENDLY_URL, CALENDLY_URL_ARCHITECTURE_SPACE };
+export { CALENDLY_URL };

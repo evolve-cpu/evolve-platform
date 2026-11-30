@@ -148,6 +148,18 @@ const btn = (color, active) => ({
   color: active ? color : "#777"
 });
 
+// re-runs the scraper (same call the AI Profiles tab makes) — refreshes
+// profiles.extracted_profile only; the live ai_profile is not touched
+async function callScrape(user_id) {
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/extract-profile-data`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${SUPABASE_ANON_KEY}`, apikey: SUPABASE_ANON_KEY },
+    body: JSON.stringify({ user_id })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`re-scrape failed: ${json?.error || res.status}`);
+}
+
 async function callFacts(user_id) {
   const { data } = await supabase.auth.getSession();
   const token = data?.session?.access_token;
@@ -218,7 +230,7 @@ function CheckCell({ row, check, onSave, onClear }) {
 }
 
 /* ── one user's facts, as a documented table ── */
-function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerating, onCheckSaved, reviewerEmail }) {
+function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerating, phase, error, onCheckSaved, reviewerEmail }) {
   const sections = useMemo(() => buildRows(factsRow?.facts), [factsRow]);
   const byPath = useMemo(() => Object.fromEntries(checks.map((c) => [c.fact_path, c])), [checks]);
   const [err, setErr] = useState("");
@@ -257,14 +269,25 @@ function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerat
           ← all profiles
         </button>
         <button
-          onClick={onRegenerate}
+          onClick={() => onRegenerate()}
           disabled={regenerating}
           className="text-xs px-3 py-1.5 rounded-lg font-semibold disabled:opacity-40"
           style={{ background: "#161616", border: "1px solid #333", color: Y }}
-          title="Runs the AI again — checks stay attached to the old run"
+          title="Runs the AI again on the same scraped data — checks stay attached to the old run"
         >
-          {regenerating ? "extracting…" : "↻ re-extract"}
+          ↻ re-extract
         </button>
+        <button
+          onClick={() => onRegenerate({ rescrape: true })}
+          disabled={regenerating}
+          className="text-xs px-3 py-1.5 rounded-lg font-semibold disabled:opacity-40"
+          style={{ background: "#161616", border: "1px solid #333", color: BLUE }}
+          title="Re-read their portfolio & resume with the current scraper, then extract facts"
+        >
+          ⟳ re-scrape + extract
+        </button>
+        {regenerating && <span className="text-xs font-bold" style={{ color: Y }}>{phase || "working…"}</span>}
+        {error && !regenerating && <span className="text-xs" style={{ color: RED }}>{error}</span>}
         <span className="text-xs ml-auto" style={{ color: MUTED }}>
           checked <b style={{ color: "#fff" }}>{done}</b> / {total}
         </span>
@@ -303,6 +326,18 @@ function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerat
             {src.portfolio ? `✓ ${src.portfolio.pages?.length || 0} page(s)` : "✗"} · {src.images_read ?? 0} images ·{" "}
             {(src.documents_read || []).join(", ") || "no PDFs"} · {(src.linked_work || []).filter((l) => l.status === "opened").length} linked works opened
           </p>
+          {src.portfolio && (
+            src.portfolio.contact_links ? (
+              <p style={{ color: MUTED }}>
+                links from page code: {src.portfolio.contact_links.emails?.length || 0} email · {src.portfolio.contact_links.phones?.length || 0} phone ·{" "}
+                {src.portfolio.contact_links.socials?.length || 0} social · {src.portfolio.photo_candidates || 0} possible photo(s)
+              </p>
+            ) : (
+              <p style={{ color: Y }}>
+                ⚠ scraped with the old scraper — footer email/social links and photos weren't captured. Use "re-scrape + extract".
+              </p>
+            )
+          )}
           {(src.resume?.note || src.portfolio?.note) && <p style={{ color: Y }}>scraper note: {[src.resume?.note, src.portfolio?.note].filter(Boolean).join(" · ")}</p>}
           <p style={{ color: "#444" }}>
             extracted {fmtDate(factsRow?.created_at)} · {factsRow?.provider}/{factsRow?.model}
@@ -385,7 +420,13 @@ function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerat
                       {r.label}
                     </td>
                     <td className="px-3 py-2 align-top max-w-[260px]" style={{ color: r.status === "not_found" ? "#555" : "#eee" }}>
-                      <span className="break-words">{r.value || "—"}</span>
+                      {r.path === "photo" && /^https?:\/\//i.test(r.value || "") ? (
+                        <a href={r.value} target="_blank" rel="noreferrer" title={r.value}>
+                          <img src={r.value} alt="photo found by the AI" className="w-20 h-20 rounded-lg object-cover" style={{ border: "1px solid #333" }} />
+                        </a>
+                      ) : (
+                        <span className="break-words">{r.value || "—"}</span>
+                      )}
                       {r.sub && <div style={{ color: "#888" }}>{r.sub}</div>}
                       {r.url && (
                         <a href={/^https?:/i.test(r.url) ? r.url : `https://${r.url}`} target="_blank" rel="noreferrer" className="underline break-all" style={{ color: BLUE }}>
@@ -552,6 +593,7 @@ export default function ProfileFactsTab() {
   const [loadErr, setLoadErr] = useState("");
   const [openId, setOpenId] = useState(null);
   const [busy, setBusy] = useState(new Set());
+  const [phase, setPhase] = useState({}); // user_id → what's running now
   const [rowErr, setRowErr] = useState({});
   const [bulk, setBulk] = useState(null);
   const [addText, setAddText] = useState("");
@@ -582,7 +624,7 @@ export default function ProfileFactsTab() {
     const [{ data: profs }, { data: facts }, { data: chks }] = await Promise.all([
       supabaseAdmin
         .from("profiles")
-        .select("id, name, email, avatar_url, portfolio_link, portfolio_file_url, resume_link, resume_file_url, ai_profile_status")
+        .select("id, name, email, avatar_url, portfolio_link, portfolio_file_url, resume_link, resume_file_url, ai_profile_status, extracted_profile_updated_at")
         .in("id", ids),
       supabaseAdmin.from("profile_facts").select("id, user_id, facts, sources, provider, model, created_at").in("user_id", ids).order("created_at", { ascending: false }),
       supabaseAdmin.from("profile_fact_checks").select("*").in("user_id", ids)
@@ -637,10 +679,18 @@ export default function ProfileFactsTab() {
     load();
   }
 
-  async function extract(id) {
+  // rescrape = re-read their resume/portfolio with the current scraper first
+  // (only refreshes profiles.extracted_profile — the live AI profile is untouched)
+  async function extract(id, { rescrape = false } = {}) {
     setBusy((s) => new Set([...s, id]));
     setRowErr((e) => ({ ...e, [id]: null }));
     try {
+      if (rescrape) {
+        setPhase((ph) => ({ ...ph, [id]: "re-scraping portfolio & resume…" }));
+        await callScrape(id);
+        setPeople((ps) => ps.map((p) => (p.id === id ? { ...p, extracted_profile_updated_at: new Date().toISOString() } : p)));
+      }
+      setPhase((ph) => ({ ...ph, [id]: "extracting facts…" }));
       const row = await callFacts(id);
       setLatest((l) => ({ ...l, [id]: row }));
       return true;
@@ -648,6 +698,7 @@ export default function ProfileFactsTab() {
       setRowErr((x) => ({ ...x, [id]: e.message }));
       return false;
     } finally {
+      setPhase((ph) => ({ ...ph, [id]: null }));
       setBusy((s) => {
         const n = new Set(s);
         n.delete(id);
@@ -657,13 +708,13 @@ export default function ProfileFactsTab() {
   }
 
   const pending = people.filter((p) => !latest[p.id]);
-  async function extractAll() {
-    setBulk({ done: 0, total: pending.length });
-    for (let i = 0; i < pending.length; i++) {
-      await extract(pending[i].id);
-      setBulk({ done: i + 1, total: pending.length });
+  async function extractAll(list, opts) {
+    setBulk({ done: 0, total: list.length, label: opts?.rescrape ? "re-scraping + extracting" : "extracting" });
+    for (let i = 0; i < list.length; i++) {
+      await extract(list[i].id, opts);
+      setBulk((b) => ({ ...b, done: i + 1 }));
       // gentle on free-tier rate limits
-      if (i < pending.length - 1) await new Promise((r) => setTimeout(r, 8000));
+      if (i < list.length - 1) await new Promise((r) => setTimeout(r, 8000));
     }
     setBulk(null);
   }
@@ -676,8 +727,10 @@ export default function ProfileFactsTab() {
         factsRow={latest[open.id]}
         checks={checks.filter((c) => c.facts_id === latest[open.id].id)}
         onBack={() => setOpenId(null)}
-        onRegenerate={() => extract(open.id)}
+        onRegenerate={(opts) => extract(open.id, opts)}
         regenerating={busy.has(open.id)}
+        phase={phase[open.id]}
+        error={rowErr[open.id]}
         onCheckSaved={reloadChecks}
         reviewerEmail={me}
       />
@@ -736,14 +789,31 @@ export default function ProfileFactsTab() {
         <button onClick={load} disabled={!!bulk} className="text-xs px-3 py-1.5 rounded-lg font-semibold disabled:opacity-40" style={{ background: "#111", border: "1px solid #333", color: Y }}>
           ↻ refresh
         </button>
-        <button
-          onClick={extractAll}
-          disabled={!!bulk || !pending.length}
-          className="text-xs px-3 py-1.5 rounded-lg font-semibold disabled:opacity-40"
-          style={{ background: "#161616", border: "1px solid #333", color: GR }}
-        >
-          {bulk ? `extracting ${bulk.done}/${bulk.total}…` : `▶ extract facts for all not done (${pending.length})`}
-        </button>
+        {bulk ? (
+          <span className="text-xs font-bold" style={{ color: Y }}>
+            {bulk.label} {bulk.done}/{bulk.total}… (keep this tab open)
+          </span>
+        ) : (
+          <>
+            <button
+              onClick={() => extractAll(pending)}
+              disabled={!pending.length}
+              className="text-xs px-3 py-1.5 rounded-lg font-semibold disabled:opacity-40"
+              style={{ background: "#161616", border: "1px solid #333", color: GR }}
+            >
+              ▶ extract facts for all not done ({pending.length})
+            </button>
+            <button
+              onClick={() => confirm(`Re-scrape ${people.length} portfolios/resumes with the current scraper, then extract facts again? Takes ~1–2 min per person. Live AI profiles are not changed.`) && extractAll(people, { rescrape: true })}
+              disabled={!people.length}
+              className="text-xs px-3 py-1.5 rounded-lg font-semibold disabled:opacity-40"
+              style={{ background: "#161616", border: "1px solid #333", color: BLUE }}
+              title="Use when scraped data is old — picks up footer email/social links, photos and links to resumes"
+            >
+              ⟳ re-scrape + extract all ({people.length})
+            </button>
+          </>
+        )}
       </div>
 
       {loadErr && <p className="text-xs" style={{ color: RED }}>{loadErr}</p>}
@@ -802,7 +872,8 @@ export default function ProfileFactsTab() {
                     )}
                   </td>
                   <td className="px-4 py-3 text-xs" style={{ color: f ? GR : "#555" }}>
-                    {working ? <span style={{ color: Y }}>extracting…</span> : f ? fmtDate(f.created_at) : "not extracted"}
+                    {working ? <span style={{ color: Y }}>{phase[p.id] || "working…"}</span> : f ? fmtDate(f.created_at) : "not extracted"}
+                    <div className="text-[10px]" style={{ color: "#555" }}>scraped {p.extracted_profile_updated_at ? fmtDate(p.extracted_profile_updated_at) : "—"}</div>
                   </td>
                   <td className="px-4 py-3 text-xs" style={{ color: mine.length && mine.length >= total ? GR : "#888" }}>
                     {f ? `${mine.length} / ${total}` : "—"}
@@ -824,6 +895,15 @@ export default function ProfileFactsTab() {
                         style={{ background: "#161616", border: "1px solid #333", color: Y }}
                       >
                         {f ? "re-extract" : "extract"}
+                      </button>
+                      <button
+                        onClick={() => extract(p.id, { rescrape: true })}
+                        disabled={working || !!bulk}
+                        className="text-xs px-3 py-1.5 rounded-lg font-semibold disabled:opacity-40"
+                        style={{ background: "#161616", border: "1px solid #333", color: BLUE }}
+                        title="Re-read their portfolio & resume with the current scraper, then extract facts"
+                      >
+                        re-scrape
                       </button>
                       <button onClick={() => remove(p.id)} className="text-[11px]" style={{ color: "#555" }}>
                         remove

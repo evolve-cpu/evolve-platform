@@ -55,7 +55,16 @@ const OUTLINK_TEXT_CHARS = 2500;
 const MAX_PDF_BYTES = 50 * 1024 * 1024;
 
 type ExtractedProfile = {
-  portfolio?: { source_url?: string; file?: boolean; is_pdf?: boolean; pages?: Array<{ text?: string; url?: string; screenshot_urls?: string[] }>; note?: string };
+  portfolio?: {
+    source_url?: string;
+    file?: boolean;
+    is_pdf?: boolean;
+    pages?: Array<{ text?: string; url?: string; screenshot_urls?: string[] }>;
+    note?: string;
+    // added by extract-profile-data from the full page code (older scrapes don't have these)
+    contact_links?: { emails?: string[]; phones?: string[]; socials?: Array<{ platform: string; url: string }> };
+    photo_candidates?: Array<{ url: string; alt: string; page: string }>;
+  };
   resume?: { source_url?: string; file?: boolean; is_pdf?: boolean; text?: string; note?: string };
   outlinks?: Array<{ url: string; type: string; found_in?: string; status: string; title?: string | null; text?: string; image_urls?: string[]; note?: string }>;
   outlinks_summary?: Record<string, number>;
@@ -110,6 +119,29 @@ function buildRawText(extracted: ExtractedProfile): string {
     });
     parts.push(clip(lines.join("\n\n"), TEXT_BUDGET.outlinks));
   }
+  // contact + social links pulled from the whole page code by the scraper —
+  // never clipped, since footers are exactly what text truncation cuts off
+  const c = extracted?.portfolio?.contact_links;
+  if (c && (c.emails?.length || c.phones?.length || c.socials?.length)) {
+    parts.push(
+      [
+        `--- Contact & social links found in the portfolio's page code (source label: "Portfolio page code") ---`,
+        `These are the exact links behind the site's email/phone/social buttons and icons, including ones shown only as an icon or a label like "LINKEDIN".`,
+        c.emails?.length ? `Emails: ${c.emails.join(", ")}` : "",
+        c.phones?.length ? `Phones: ${c.phones.join(", ")}` : "",
+        ...(c.socials ?? []).map((x) => `${x.platform}: ${x.url}`),
+      ].filter(Boolean).join("\n"),
+    );
+  }
+  const photos = extracted?.portfolio?.photo_candidates ?? [];
+  if (photos.length) {
+    parts.push(
+      [
+        `--- Possible photos of the person (image name/alt text suggests a portrait); the first ones are attached as images labelled "Photo candidate N" ---`,
+        ...photos.map((p, i) => `Photo candidate ${i + 1}: ${p.url} (alt: "${p.alt}", on ${p.page})`),
+      ].join("\n"),
+    );
+  }
   return parts.filter((p) => p.trim()).join("\n\n");
 }
 
@@ -124,7 +156,10 @@ function collectImages(extracted: ExtractedProfile, cap: number): LabeledImage[]
     const urls = o.status === "opened" ? o.image_urls ?? [] : [];
     if (urls.length) groups.push(urls.map((url, j) => ({ url, label: `Linked work [L${i + 1}] ${o.title || o.url} (${o.type}) — image ${j + 1}` })));
   });
-  const out: LabeledImage[] = [];
+  // likely portraits first, so the photo fact is checked against the actual image
+  const out: LabeledImage[] = (extracted?.portfolio?.photo_candidates ?? [])
+    .slice(0, 2)
+    .map((p, i) => ({ url: p.url, label: `Photo candidate ${i + 1} — ${p.url}` }));
   for (let round = 0; out.length < cap && groups.some((g) => g.length > round); round++) {
     for (const g of groups) {
       if (out.length >= cap) break;
@@ -223,7 +258,9 @@ Hard rules:
 12. Team work: "Team" if the work shows collaboration (worked with devs/PMs/designers, team projects), "Solo" if every project is individual, "Both" if mixed. Cite the evidence.
 13. Design field: choose from — UX/UI Design, Product Design, Interaction Design, Visual / Graphic Design, Brand / Identity Design, Motion Design, Illustration, Industrial / Product Design, Space / Interior Design, Architecture, Fashion / Textile Design, Game Design, Other. Give primary first, then secondary if clearly present, as "Primary; Secondary".
 14. Sector: from the clients and projects, which of B2B, B2C, D2C, B2B2C, Government / Non-profit the work serves — comma-separated, most common first. "Not clear" if you can't tell.
-15. Personal statement: their own summary/bio/about text, copied as written (trim to ~400 characters).`;
+15. Personal statement: their own summary/bio/about text, copied as written (trim to ~400 characters).
+16. Contact & social links: the "Contact & social links found in the portfolio's page code" section is authoritative. Report every social link listed there in social_links, and use its emails for the email fact when the resume has none. Source label "Portfolio page code"; evidence = the URL or email itself.
+17. Photo: if a "Photo candidate" image clearly shows a person's face/portrait (not a project, mockup, logo or illustration), set photo.value to that candidate's EXACT URL, status "stated", source "Portfolio page code", evidence = its alt text. If a portrait appears only inside a page screenshot, describe where in value. If no image shows the person, not_found.`;
 
 const FACT = (description: string) => ({
   type: "OBJECT",
@@ -257,7 +294,7 @@ const RESPONSE_SCHEMA = {
   properties: {
     name: FACT("Full name as written in the resume header or portfolio."),
     email: FACT("Email address written in the resume/portfolio."),
-    photo: FACT("Is there a photo/avatar of the person? value = where (e.g. 'Headshot on portfolio About page'); not_found if none."),
+    photo: FACT("A photo of the person: the Photo candidate's exact image URL when one shows them; otherwise where it appears (e.g. 'Headshot in About page screenshot'); not_found if none."),
     personal_statement: FACT("Their own bio / summary / about text, copied as written."),
     age: FACT("Only if explicitly stated. Never inferred."),
     dob: FACT("Date of birth, only if explicitly stated. Never inferred."),
@@ -498,6 +535,9 @@ serve(async (req) => {
           url: extracted.portfolio.source_url,
           pages: (extracted.portfolio.pages ?? []).map((p) => ({ url: p.url, text_chars: p.text?.length ?? 0, screenshots: p.screenshot_urls?.length ?? 0 })),
           note: extracted.portfolio.note ?? null,
+          // null = scraped before page-code link harvesting existed → re-scrape
+          contact_links: extracted.portfolio.contact_links ?? null,
+          photo_candidates: extracted.portfolio.photo_candidates?.length ?? null,
         }
         : null,
       linked_work: (extracted.outlinks ?? []).map((o) => ({ url: o.url, type: o.type, status: o.status })),
