@@ -1,3 +1,4 @@
+
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { extractText, getDocumentProxy } from "npm:unpdf";
 
@@ -251,7 +252,7 @@ function urlsInText(text: string): string[] {
    icons) often fall outside the kept text snippet, or show no URL at all in
    the visible text, so they're kept here separately. ── */
 
-const SOCIAL_HOSTS: Array<[RegExp, string]> = [
+const CONTACT_SOCIAL_PLATFORMS: Array<[RegExp, string]> = [
   [/(^|\.)linkedin\.com$/, "LinkedIn"],
   [/(^|\.)instagram\.com$/, "Instagram"],
   [/(^|\.)(twitter|x)\.com$/, "X / Twitter"],
@@ -291,7 +292,7 @@ function harvestContacts(visible: string[], html: string[]): ContactLinks {
       try {
         const u = new URL(m[0].replace(/[.,;:!?]+$/, ""));
         const host = u.hostname.replace(/^www\./, "");
-        const hit = SOCIAL_HOSTS.find(([re]) => re.test(host));
+        const hit = CONTACT_SOCIAL_PLATFORMS.find(([re]) => re.test(host));
         // skip bare homepages and share/embed buttons — only real profile links
         if (!hit || u.pathname === "/" || /\/(share|sharer|intent|embed|plugins|dialog)\b/i.test(u.pathname)) continue;
         u.hash = "";

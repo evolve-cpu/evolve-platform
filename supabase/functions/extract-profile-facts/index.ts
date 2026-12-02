@@ -46,10 +46,10 @@ const DB_HEADERS = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-const MAX_IMAGES_GEMINI = 14;
+const MAX_IMAGES_GEMINI = 30; // images are fetched small (see smallImageUrl); the byte caps below are the real limit
 const MAX_IMAGES_MISTRAL = 8;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const MAX_TOTAL_IMAGE_BYTES = 14 * 1024 * 1024;
+const MAX_TOTAL_IMAGE_BYTES = 13 * 1024 * 1024; // stays under Gemini's 20 MB request once base64-encoded
 const TEXT_BUDGET = { portfolio: 16000, resume: 10000, outlinks: 10000 };
 const OUTLINK_TEXT_CHARS = 2500;
 const MAX_PDF_BYTES = 50 * 1024 * 1024;
@@ -127,10 +127,19 @@ function buildRawText(extracted: ExtractedProfile): string {
       [
         `--- Contact & social links found in the portfolio's page code (source label: "Portfolio page code") ---`,
         `These are the exact links behind the site's email/phone/social buttons and icons, including ones shown only as an icon or a label like "LINKEDIN".`,
-        c.emails?.length ? `Emails: ${c.emails.join(", ")}` : "",
+        c.emails?.filter((e) => !isPlaceholderEmail(e)).length ? `Emails: ${c.emails.filter((e) => !isPlaceholderEmail(e)).join(", ")}` : "",
         c.phones?.length ? `Phones: ${c.phones.join(", ")}` : "",
         ...(c.socials ?? []).map((x) => `${x.platform}: ${x.url}`),
       ].filter(Boolean).join("\n"),
+    );
+  }
+  const pageImgs = pageImages(extracted);
+  if (pageImgs.length) {
+    parts.push(
+      [
+        `--- Images on the portfolio pages (in page order). Each is attached as an image labelled "Page image N". Many designers put their name, photo, bio and experience INSIDE images — read them. ---`,
+        ...pageImgs.map((p, i) => `Page image ${i + 1}: ${p.url} (on ${p.page})`),
+      ].join("\n"),
     );
   }
   const photos = extracted?.portfolio?.photo_candidates ?? [];
@@ -145,12 +154,82 @@ function buildRawText(extracted: ExtractedProfile): string {
   return parts.filter((p) => p.trim()).join("\n\n");
 }
 
+// template leftovers like your@email.com / name@example.com are not the person's email
+function isPlaceholderEmail(e: string): boolean {
+  return /^(your|you|name|email|mail|hello|info|user|example|test|yourname|youremail|someone)@(email|example|domain|mail|yourdomain|website|company|gmail)\.(com|org|net)$/i.test(e.trim()) ||
+    /@(example|domain|yourdomain)\.(com|org|net)$/i.test(e.trim());
+}
+
+const MAX_PAGE_IMAGES = 24;
+// Ask image CDNs that support it for a ~1000px copy, so many images fit the budget.
+function smallImageUrl(u: URL): URL {
+  if (u.hostname.endsWith("framerusercontent.com")) {
+    u.searchParams.delete("width");
+    u.searchParams.delete("height");
+    u.searchParams.set("scale-down-to", "1024");
+  } else if (u.hostname.endsWith("squarespace-cdn.com")) {
+    u.searchParams.set("format", "1000w");
+  } else if (u.hostname.endsWith("cdn.myportfolio.com") || u.hostname.endsWith("mir-s3-cdn-cf.behance.net")) {
+    // already web-sized
+  } else if (u.hostname.endsWith("cloudinary.com") && u.pathname.includes("/upload/") && !/\/upload\/[^/]*w_\d+/.test(u.pathname)) {
+    u.pathname = u.pathname.replace("/upload/", "/upload/w_1000,c_limit/");
+  }
+  return u;
+}
+
+// Images that are part of the page content (from the rendered markdown).
+// Name, photo, bio and experience are often baked into images (common on
+// Framer), so the AI must see them. Picked fairly: about/home pages first,
+// then one image from every page per round, so no page is left out.
+function pageImages(extracted: ExtractedProfile): Array<{ url: string; page: string }> {
+  const seen = new Set<string>();
+  const perPage: Array<{ page: string; imgs: string[]; rank: number }> = [];
+  for (const p of extracted?.portfolio?.pages ?? []) {
+    const imgs: string[] = [];
+    for (const m of (p.text ?? "").matchAll(/!\[[^\]]*\]\(([^)\s]+)/g)) {
+      let u: URL;
+      try {
+        u = new URL(m[1], p.url);
+      } catch {
+        continue;
+      }
+      if (!/^https?:$/.test(u.protocol) || /\.(svg|gif|ico)(\?|$)/i.test(u.pathname) || /(logo|icon|favicon|sprite|arrow|badge)/i.test(u.pathname)) continue;
+      const w = Number(u.searchParams.get("width") || u.searchParams.get("w") || 0);
+      const h = Number(u.searchParams.get("height") || u.searchParams.get("h") || 0);
+      if ((w && w < 300) || (h && h < 300)) continue; // icons, tool logos, social buttons
+      const key = u.origin + u.pathname;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      imgs.push(smallImageUrl(u).href);
+    }
+    if (imgs.length) perPage.push({ page: p.url ?? "", imgs, rank: /\/(about|about-me|me|bio|profile|resume|cv|contact|info)(\/|\.html?)?(\?|#|$)/i.test(p.url ?? "") ? 0 : perPage.length === 0 ? 1 : 2 });
+  }
+  perPage.sort((a, b) => a.rank - b.rank); // about pages, then the home page, then the rest (stable)
+  const out: Array<{ url: string; page: string }> = [];
+  // about/home pages give their first 4 images up front (hero, intro, experience)
+  for (const pg of perPage.filter((x) => x.rank < 2)) for (const url of pg.imgs.splice(0, 4)) out.push({ url, page: pg.page });
+  for (let round = 0; out.length < MAX_PAGE_IMAGES && perPage.some((x) => x.imgs.length > round); round++) {
+    for (const pg of perPage) {
+      if (out.length >= MAX_PAGE_IMAGES) break;
+      if (pg.imgs[round]) out.push({ url: pg.imgs[round], page: pg.page });
+    }
+  }
+  return out.slice(0, MAX_PAGE_IMAGES);
+}
+
+// how many content images the pages had in total (to show what was left out)
+function countPageImages(extracted: ExtractedProfile): number {
+  const seen = new Set<string>();
+  for (const p of extracted?.portfolio?.pages ?? []) for (const m of (p.text ?? "").matchAll(/!\[[^\]]*\]\(([^)\s]+)/g)) seen.add(m[1]);
+  return seen.size;
+}
+
 type LabeledImage = { url: string; label: string };
 function collectImages(extracted: ExtractedProfile, cap: number): LabeledImage[] {
   const groups: LabeledImage[][] = [];
   for (const p of extracted?.portfolio?.pages ?? []) {
     const urls = p.screenshot_urls ?? [];
-    if (urls.length) groups.push(urls.map((url, i) => ({ url, label: `Portfolio page ${p.url} — screenshot ${i + 1}` })));
+    if (urls.length) groups.push(urls.map((url, i) => ({ url, label: `Portfolio page ${p.url} — screenshot ${i + 1} — ${url}` })));
   }
   (extracted?.outlinks ?? []).forEach((o, i) => {
     const urls = o.status === "opened" ? o.image_urls ?? [] : [];
@@ -160,6 +239,10 @@ function collectImages(extracted: ExtractedProfile, cap: number): LabeledImage[]
   const out: LabeledImage[] = (extracted?.portfolio?.photo_candidates ?? [])
     .slice(0, 2)
     .map((p, i) => ({ url: p.url, label: `Photo candidate ${i + 1} — ${p.url}` }));
+  // then the page's own content images (name/photo/bio often live in these)
+  pageImages(extracted).forEach((p, i) => {
+    if (out.length < cap && !out.some((o) => o.url === p.url)) out.push({ url: p.url, label: `Page image ${i + 1} — ${p.url}` });
+  });
   for (let round = 0; out.length < cap && groups.some((g) => g.length > round); round++) {
     for (const g of groups) {
       if (out.length >= cap) break;
@@ -219,7 +302,11 @@ type LoadedImage = { label: string; mimeType: string; data: string; bytes: numbe
 async function imageToInlineData(img: LabeledImage): Promise<LoadedImage | null> {
   try {
     const res = await fetch(img.url);
-    if (!res.ok) return null;
+    const declared = Number(res.headers.get("content-length") || 0);
+    if (!res.ok || declared > MAX_IMAGE_BYTES) {
+      await res.body?.cancel(); // don't pull big files into memory just to throw them away
+      return null;
+    }
     const bytes = new Uint8Array(await res.arrayBuffer());
     if (bytes.length > MAX_IMAGE_BYTES) return null;
     return { label: img.label, mimeType: (res.headers.get("content-type") || "image/png").split(";")[0], data: encodeBase64(bytes), bytes: bytes.length };
@@ -228,13 +315,16 @@ async function imageToInlineData(img: LabeledImage): Promise<LoadedImage | null>
   }
 }
 async function loadImages(list: LabeledImage[]): Promise<LoadedImage[]> {
-  const loaded = await Promise.all(list.map(imageToInlineData));
+  // 4 at a time, in priority order, stopping at the byte budget — keeps worker memory low
   const out: LoadedImage[] = [];
   let total = 0;
-  for (const img of loaded) {
-    if (!img || total + img.bytes > MAX_TOTAL_IMAGE_BYTES) continue;
-    total += img.bytes;
-    out.push(img);
+  for (let i = 0; i < list.length && total < MAX_TOTAL_IMAGE_BYTES; i += 4) {
+    const batch = await Promise.all(list.slice(i, i + 4).map(imageToInlineData));
+    for (const img of batch) {
+      if (!img || total + img.bytes > MAX_TOTAL_IMAGE_BYTES) continue;
+      total += img.bytes;
+      out.push(img);
+    }
   }
   return out;
 }
@@ -260,7 +350,10 @@ Hard rules:
 14. Sector: from the clients and projects, which of B2B, B2C, D2C, B2B2C, Government / Non-profit the work serves — comma-separated, most common first. "Not clear" if you can't tell.
 15. Personal statement: their own summary/bio/about text, copied as written (trim to ~400 characters).
 16. Contact & social links: the "Contact & social links found in the portfolio's page code" section is authoritative. Report every social link listed there in social_links, and use its emails for the email fact when the resume has none. Source label "Portfolio page code"; evidence = the URL or email itself.
-17. Photo: if a "Photo candidate" image clearly shows a person's face/portrait (not a project, mockup, logo or illustration), set photo.value to that candidate's EXACT URL, status "stated", source "Portfolio page code", evidence = its alt text. If a portrait appears only inside a page screenshot, describe where in value. If no image shows the person, not_found.`;
+17. Photo: find the person's own face/portrait in ANY attached image — a Photo candidate, a Page image (even a big banner with text around the face) or a page screenshot. Not a project mockup, a model in a project, a logo or an illustration. Set photo.value to that image's EXACT URL (the URL is in its label), status "stated", source = the image label, evidence = a short literal description. Then set photo_crop.box to the face + shoulders area in that image as [ymin, xmin, ymax, xmax], each 0–1000 of the image's height/width (so the face can be shown cut out of a larger image). If the image is already just the portrait, box = [0, 0, 1000, 1000]. Never put a description in photo.value. If no image shows the person, not_found and photo_crop.box = [].
+18. Text INSIDE images counts as written text. Many portfolios put the name ("Hi, I'm Priya"), the bio and the experience list inside a banner image. Read every "Page image" and screenshot; facts found there are "stated", source = the image label, evidence = the words exactly as they appear in the image.
+19. Emails/phones/links that are template placeholders (your@email.com, name@example.com, 123-456-7890, "#") are NOT the person's — ignore them.
+20. Be consistent: the same input must give the same answer. Don't skip a field because it's tedious; check every page, every image and the page-code links section before saying not_found.`;
 
 const FACT = (description: string) => ({
   type: "OBJECT",
@@ -294,7 +387,13 @@ const RESPONSE_SCHEMA = {
   properties: {
     name: FACT("Full name as written in the resume header or portfolio."),
     email: FACT("Email address written in the resume/portfolio."),
-    photo: FACT("A photo of the person: the Photo candidate's exact image URL when one shows them; otherwise where it appears (e.g. 'Headshot in About page screenshot'); not_found if none."),
+    photo: FACT("The exact URL (from the image label) of the image — candidate, page image or screenshot — that shows the person's face. Never a description."),
+    photo_crop: {
+      type: "OBJECT",
+      description: "Where the face is inside the photo.value image, so it can be shown cut out.",
+      properties: { box: { type: "ARRAY", items: { type: "NUMBER" }, description: "[ymin, xmin, ymax, xmax] on a 0–1000 scale; [] if no photo." } },
+      required: ["box"],
+    },
     personal_statement: FACT("Their own bio / summary / about text, copied as written."),
     age: FACT("Only if explicitly stated. Never inferred."),
     dob: FACT("Date of birth, only if explicitly stated. Never inferred."),
@@ -400,7 +499,7 @@ async function runGemini(input: ProviderInput): Promise<ProviderResult> {
       body: JSON.stringify({
         system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
         contents: [{ role: "user", parts }],
-        generationConfig: { temperature: 0.1, maxOutputTokens: 12000, responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
+        generationConfig: { temperature: 0, maxOutputTokens: 12000, responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
       }),
     });
     if (!res.ok) return { ok: false, error: `Gemini ${res.status}: ${(await res.text()).slice(0, 300)}` };
@@ -450,7 +549,7 @@ async function runMistral(input: ProviderInput): Promise<ProviderResult> {
       headers: { "Content-Type": "application/json", "Authorization": `Bearer ${MISTRAL_API_KEY}` },
       body: JSON.stringify({
         model: MISTRAL_MODEL,
-        temperature: 0.1,
+        temperature: 0,
         max_tokens: 12000,
         response_format: responseFormat,
         messages: [{ role: "system", content: system }, { role: "user", content }],
@@ -526,6 +625,18 @@ serve(async (req) => {
     }
     if (!ok) return json({ error: "AI extraction failed", details: errors }, 502);
 
+    // code-level guards, so these never depend on the model obeying the prompt
+    const F = ok.facts as Record<string, { value?: unknown; status?: string; source?: string; evidence?: string; reasoning?: string }>;
+    const clear = (k: string, why: string) => {
+      if (!F?.[k]) return;
+      F[k] = { value: "", status: "not_found", source: "", evidence: "", reasoning: `${why}${F[k].reasoning ? ` (AI said: ${F[k].reasoning})` : ""}` };
+    };
+    if (typeof F?.email?.value === "string" && isPlaceholderEmail(F.email.value)) clear("email", `"${F.email.value}" is a template placeholder, not the person's email.`);
+    if (F?.photo?.value && !images.some((im) => im.label.includes(String(F.photo.value)))) {
+      F.photo = { value: "", status: "inferred", source: F.photo.source ?? "", evidence: F.photo.evidence ?? "", reasoning: `The AI pointed at an image it wasn't given: ${F.photo.value}` };
+      (ok.facts as Record<string, unknown>).photo_crop = { box: [] };
+    }
+
     // what the AI actually got to read — shown at the top of the facts page,
     // so "it missed X" can be told apart from "it never saw X"
     const sources = {
@@ -543,6 +654,8 @@ serve(async (req) => {
       linked_work: (extracted.outlinks ?? []).map((o) => ({ url: o.url, type: o.type, status: o.status })),
       documents_read: ok.documentsUsed,
       images_read: ok.imagesUsed,
+      page_images_total: countPageImages(extracted),
+      images_attached: images.length,
       fallback_errors: errors,
     };
 

@@ -68,6 +68,31 @@ function levelByRule(exp) {
 
 /* one flat list of checkable rows for a facts object — used for rendering,
    progress counts and accuracy */
+/* Shows just the face when the AI found it inside a bigger image (a banner or
+   a page screenshot). box = [ymin, xmin, ymax, xmax] on a 0–1000 scale. */
+function PhotoCrop({ src, box }) {
+  const [size, setSize] = useState(null);
+  const valid = Array.isArray(box) && box.length === 4 && box.every((n) => Number.isFinite(n)) && box[2] > box[0] && box[3] > box[1];
+  const isWhole = !valid || (box[0] <= 5 && box[1] <= 5 && box[2] >= 995 && box[3] >= 995);
+  if (isWhole) return <img src={src} alt="photo found by the AI" className="w-20 h-20 rounded-lg object-cover" style={{ border: "1px solid #333" }} />;
+  const [y0, x0, y1, x1] = box.map((n) => Math.min(1000, Math.max(0, n)) / 1000);
+  const W = 96; // shown width of the crop, px
+  let style = { width: W, height: W };
+  let imgStyle = { position: "absolute", maxWidth: "none", visibility: "hidden" };
+  if (size) {
+    const cropW = (x1 - x0) * size.w;
+    const cropH = (y1 - y0) * size.h;
+    const k = W / cropW;
+    style = { width: W, height: Math.min(160, cropH * k) };
+    imgStyle = { position: "absolute", maxWidth: "none", width: size.w * k, height: size.h * k, left: -x0 * size.w * k, top: -y0 * size.h * k };
+  }
+  return (
+    <div className="rounded-lg overflow-hidden relative" style={{ ...style, border: "1px solid #333" }} title="cut out of the larger image — click to open the full image">
+      <img src={src} alt="photo found by the AI" style={imgStyle} onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
+    </div>
+  );
+}
+
 function buildRows(facts) {
   const sections = [];
   for (const s of SECTIONS) {
@@ -115,7 +140,7 @@ function buildRows(facts) {
         });
       } else {
         const f = facts?.[key] || {};
-        rows.push({ path: key, key, label: labelOverride, value: f.value || "", source: f.source, evidence: f.evidence, reasoning: f.reasoning, status: f.status || "not_found" });
+        rows.push({ path: key, key, label: labelOverride, value: f.value || "", source: f.source, evidence: f.evidence, reasoning: f.reasoning, status: f.status || "not_found", crop: key === "photo" ? facts?.photo_crop?.box : undefined });
       }
     }
     sections.push({ title: s.title, rows });
@@ -323,7 +348,7 @@ function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerat
           </p>
           <p style={{ color: MUTED }}>
             AI read: resume {src.resume ? `✓ (${src.resume.text_chars} chars)` : "✗"} · portfolio{" "}
-            {src.portfolio ? `✓ ${src.portfolio.pages?.length || 0} page(s)` : "✗"} · {src.images_read ?? 0} images ·{" "}
+            {src.portfolio ? `✓ ${src.portfolio.pages?.length || 0} page(s)` : "✗"} · {src.images_read ?? 0} images{src.page_images_total != null ? ` (site has ${src.page_images_total}${src.page_images_total > (src.images_read ?? 0) ? " — rest are project visuals, skipped" : ""})` : ""} ·{" "}
             {(src.documents_read || []).join(", ") || "no PDFs"} · {(src.linked_work || []).filter((l) => l.status === "opened").length} linked works opened
           </p>
           {src.portfolio && (
@@ -422,7 +447,7 @@ function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerat
                     <td className="px-3 py-2 align-top max-w-[260px]" style={{ color: r.status === "not_found" ? "#555" : "#eee" }}>
                       {r.path === "photo" && /^https?:\/\//i.test(r.value || "") ? (
                         <a href={r.value} target="_blank" rel="noreferrer" title={r.value}>
-                          <img src={r.value} alt="photo found by the AI" className="w-20 h-20 rounded-lg object-cover" style={{ border: "1px solid #333" }} />
+                          <PhotoCrop src={r.value} box={r.crop} />
                         </a>
                       ) : (
                         <span className="break-words">{r.value || "—"}</span>
