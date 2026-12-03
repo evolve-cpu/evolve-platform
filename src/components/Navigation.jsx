@@ -48,7 +48,7 @@ export const SITE_NAV_ITEMS = [
   { path: "/events", label: "Events" },
   { path: "/mentorship", label: "Mentorship Programme" },
   { path: "/portfolio-review", label: "Portfolio Review" },
-  { path: "/earn-with-evolve", label: "Earn with evolve" },
+  // { path: "/earn-with-evolve", label: "Earn with evolve" },
   { path: "/community", label: "Community" },
   { path: "/typetober", label: "Typetober" },
   { path: "/pricing", label: "Pricing" },
@@ -479,7 +479,8 @@ const Navigation = ({
               }}
             >
               {/* MENU BUTTON */}
-              <button data-cta="web_nav_menu_toggle"
+              <button
+                data-cta="web_nav_menu_toggle"
                 className="cursor-pointer transition-transform duration-300 hover:scale-105 flex-shrink-0"
                 onClick={() => setMenuOpen((v) => !v)}
                 aria-label="open menu"
@@ -494,7 +495,8 @@ const Navigation = ({
               </button>
 
               {/* LOGO */}
-              <div data-cta="web_nav_logo"
+              <div
+                data-cta="web_nav_logo"
                 onClick={handleLogoClick}
                 className="absolute left-1/2 cursor-pointer -translate-x-1/2 flex justify-center items-center"
               >
@@ -514,7 +516,8 @@ const Navigation = ({
 
               {/* AUTH BUTTON */}
               {!hideAuthButton && (
-                <button data-cta={user ? "web_nav_account" : "web_nav_sign_in"}
+                <button
+                  data-cta={user ? "web_nav_account" : "web_nav_sign_in"}
                   ref={accountBtnRef}
                   disabled={authLoading}
                   onClick={() => {
@@ -593,7 +596,8 @@ const Navigation = ({
                   {user.email}
                 </p>
                 {user.onboarding_completed && user.username ? (
-                  <button data-cta="web_nav_account_my_profile"
+                  <button
+                    data-cta="web_nav_account_my_profile"
                     onClick={() => {
                       setAccountOpen(false);
                       navigate("/app/profile");
@@ -603,14 +607,16 @@ const Navigation = ({
                     My profile page
                   </button>
                 ) : (
-                  <button data-cta="web_nav_account_complete_profile"
+                  <button
+                    data-cta="web_nav_account_complete_profile"
                     onClick={handleCompleteOnboarding}
                     className="mt-5 w-full bg-black text-evolve-yellow font-extrabold py-2.5 rounded-xl text-[13px] tracking-wide"
                   >
                     Complete your profile
                   </button>
                 )}
-                <button data-cta="web_nav_account_log_out"
+                <button
+                  data-cta="web_nav_account_log_out"
                   onClick={handleLogout}
                   className="mt-3 text-black font-extrabold underline flex items-center gap-2"
                 >
@@ -644,7 +650,8 @@ const Navigation = ({
                         </div>
                       ))}
                     </div>
-                    <button data-cta="web_nav_account_download_receipt"
+                    <button
+                      data-cta="web_nav_account_download_receipt"
                       onClick={downloadReceipt}
                       className="mt-3 w-full bg-black text-evolve-yellow font-extrabold py-2.5 rounded-xl text-[12px] tracking-wide"
                     >
@@ -688,7 +695,8 @@ const Navigation = ({
               {user.email}
             </p>
             {user.onboarding_completed && user.username ? (
-              <button data-cta="web_nav_account_my_profile"
+              <button
+                data-cta="web_nav_account_my_profile"
                 onClick={() => {
                   setAccountOpen(false);
                   navigate("/app/profile");
@@ -698,14 +706,16 @@ const Navigation = ({
                 My profile page
               </button>
             ) : (
-              <button data-cta="web_nav_account_complete_profile"
+              <button
+                data-cta="web_nav_account_complete_profile"
                 onClick={handleCompleteOnboarding}
                 className="mt-5 w-full bg-black text-evolve-yellow font-extrabold py-2.5 rounded-xl text-[13px] tracking-wide"
               >
                 Complete your profile
               </button>
             )}
-            <button data-cta="web_nav_account_log_out"
+            <button
+              data-cta="web_nav_account_log_out"
               onClick={handleLogout}
               className="mt-3 text-black font-extrabold underline"
             >
@@ -737,7 +747,8 @@ const Navigation = ({
                     </div>
                   ))}
                 </div>
-                <button data-cta="web_nav_account_download_receipt"
+                <button
+                  data-cta="web_nav_account_download_receipt"
                   onClick={downloadReceipt}
                   className="mt-3 w-full bg-black text-evolve-yellow font-extrabold py-2.5 rounded-xl text-[12px] tracking-wide"
                 >
@@ -799,7 +810,8 @@ const Navigation = ({
 
                       if (item.external) {
                         return (
-                          <a data-cta={`web_nav_menu_${ctaSlug(item.label)}`}
+                          <a
+                            data-cta={`web_nav_menu_${ctaSlug(item.label)}`}
                             key={item.path}
                             href={item.path}
                             target="_blank"
@@ -814,7 +826,8 @@ const Navigation = ({
 
                       if (item.isModal) {
                         return (
-                          <button data-cta={`web_nav_menu_${ctaSlug(item.label)}`}
+                          <button
+                            data-cta={`web_nav_menu_${ctaSlug(item.label)}`}
                             key={item.path}
                             onClick={() => {
                               setMenuOpen(false);
@@ -832,7 +845,8 @@ const Navigation = ({
                       }
 
                       return (
-                        <Link data-cta={`web_nav_menu_${ctaSlug(item.label)}`}
+                        <Link
+                          data-cta={`web_nav_menu_${ctaSlug(item.label)}`}
                           key={item.path}
                           to={item.path}
                           onClick={() => setMenuOpen(false)}
