@@ -48,6 +48,7 @@ export const SITE_NAV_ITEMS = [
   { path: "/events", label: "Events" },
   { path: "/mentorship", label: "Mentorship Programme" },
   { path: "/portfolio-review", label: "Portfolio Review" },
+  { path: "/earn-with-evolve", label: "Earn with evolve" },
   { path: "/community", label: "Community" },
   { path: "/typetober", label: "Typetober" },
   { path: "/pricing", label: "Pricing" },

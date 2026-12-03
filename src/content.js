@@ -913,3 +913,122 @@ export const homeTicker = {
   // Replace "#" with the webinar registration link when ready
   webinarUrl: "#"
 };
+
+// ─────────────────────────────────────────────
+// Earn with evolve — creator program (/earn-with-evolve)
+// ─────────────────────────────────────────────
+export const earnWithEvolve = {
+  seo: {
+    title: "Earn with evolve — the evolve creator program",
+    description:
+      "Try evolve, post your real story about it on LinkedIn, Instagram or YouTube, and earn vouchers, refunds and evolve credit."
+  },
+
+  hero: {
+    eyebrow: "evolve creator program",
+    // \n marks the line breaks
+    heading: "Post your real\nevolve story.\nGet rewarded for it.",
+    headingMobile: "post your real\nevolve story.\nget rewarded\nfor it.",
+    body: "Try evolve, post about it on linkedin, instagram or\nyoutube, and earn vouchers, refunds and evolve credit.",
+    bodyMobile:
+      "try evolve, post about it on linkedin,\ninstagram or youtube, and earn\nvouchers, refunds and evolve credit.",
+    cta: "I want in",
+    secondaryCta: "See how it works"
+  },
+
+  intro: {
+    heading: "We're backing real stories,\nnot sales pitches",
+    headingMobile: "We're backing\nreal stories,\nnot sales pitches",
+    body: "A real experience is more convincing than any polished pitch.\nSo when you post about evolve, we want the real version:\nwhat clicked, what surprised you, what you'd do differently.",
+    bodyBold: "That's the story worth rewarding."
+  },
+
+  marquee: "Try • Post • Get rewards",
+
+  howItWorks: {
+    eyebrow: "See how it works",
+    heading: "Four steps.\nThat’s it.",
+    steps: [
+      { title: "Apply", body: "Fill out the quick form\nto join the program." },
+      {
+        title: "Use it",
+        body: "Try a session, review, mentorship\nor challenge on evolve."
+      },
+      { title: "Post it", body: "Share it within 30 days\nand tag evolve." },
+      {
+        title: "Get paid",
+        body: "Approvals and payouts,\nboth within 7 days."
+      }
+    ]
+  },
+
+  rewards: {
+    heading: "Earn Cash Rewards",
+    subheading: "Additional vouchers & cashback upto",
+    subheadingMobile: "Additional vouchers &\ncashback upto",
+    amount: "₹5,000",
+    cta: "Explore rewards"
+  },
+
+  whoCanJoin: {
+    heading: "Who can join",
+    body: "Your follower count doesn't decide whether you get in. Real experience and genuine engagement do.",
+    eligible: {
+      title: "You're in the running if",
+      items: [
+        "You have an evolve account",
+        "You've used what you're posting about",
+        "You're 18 or older (for this pilot)",
+        "You have a public linkedin, instagram or youtube account"
+      ]
+    },
+    helps: {
+      title: "What helps",
+      body: "You use evolve regularly, most of your followers are into design, you've posted something original about design recently, and real people engage with your posts."
+    },
+    doesnt: {
+      title: "What doesn't",
+      body: "Bought followers or engagement, or an account that mostly reposts other people's work."
+    }
+  },
+
+  faq: {
+    heading: "stuff you're\nprobably\nwondering.",
+    headingMobile: "Stuff you're\nprobably\nwondering.",
+    items: [
+      {
+        q: "Do I need a big following?",
+        a: "Nope. Small accounts with real engagement are exactly who we're looking for."
+      },
+      {
+        q: "Does my post have to be positive?",
+        a: "No. Honest is the whole point."
+      },
+      {
+        q: "Can I post the same thing on two platforms?",
+        a: "Yes. The second post earns 50% of the base reward."
+      },
+      {
+        q: "How many posts can I get paid for?",
+        a: "Up to 4 a month, and one per experience per platform."
+      },
+      {
+        q: "When do I get paid?",
+        a: "Base rewards land within 7 days of approval."
+      },
+      {
+        q: "Can evolve use my post?",
+        a: "We'll reshare it on our channels with credit. We'll never put it in paid ads without asking you first."
+      }
+    ]
+  },
+
+  closing: {
+    heading: "Got an evolve story brewing?\nLet's reward it.",
+    headingMobile: "got an evolve\nstory\nbrewing?\nlet's reward it.",
+    body: "Tell us a bit about you. Spots are limited and we're inviting\ncreators in batches.",
+    bodyMobile:
+      "tell us a bit about you.\nspots are limited and\nwe're inviting creators in\nbatches.",
+    cta: "Apply to the creator program"
+  }
+};

@@ -1065,6 +1065,7 @@ const EventDetail = lazy(() => import("./pages/EventDetail.jsx"));
 const Quiz = lazy(() => import("./pages/Quiz"));
 const Community = lazy(() => import("./pages/Community.jsx"));
 const PortfolioReview = lazy(() => import("./pages/PortfolioReview.jsx"));
+const EarnWithEvolve = lazy(() => import("./pages/EarnWithEvolve.jsx"));
 const PortfolioReviewForInstitutions = lazy(
   () => import("./pages/PortfolioReviewForInstitutions.jsx")
 );
@@ -1745,6 +1746,7 @@ const AppLayout = () => {
             <Route path="/quiz" element={<Quiz />} />
             <Route path="/community" element={<Community />} />
             <Route path="/portfolio-review" element={<PortfolioReview />} />
+            <Route path="/earn-with-evolve" element={<EarnWithEvolve />} />
             <Route
               path="/for-institutes/portfolio-review-programme"
               element={<PortfolioReviewForInstitutions />}

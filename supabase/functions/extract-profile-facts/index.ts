@@ -298,28 +298,98 @@ async function pdfToPart(doc: { label: string; url: string }): Promise<unknown |
   }
 }
 
-type LoadedImage = { label: string; mimeType: string; data: string; bytes: number };
-async function imageToInlineData(img: LabeledImage): Promise<LoadedImage | null> {
+/* Images go to Gemini's Files API, streamed straight from the source URL —
+   the worker never holds them in memory or base64-encodes them (that was
+   ~3× the image bytes in RAM and caused WORKER_RESOURCE_LIMIT). Same images,
+   same order, same labels and same size limits as before, so the AI sees
+   exactly the same input. Gemini auto-deletes these files after 48 h.
+   If an upload fails, that one image falls back to the old inline way. */
+type LoadedImage = { label: string; url: string; mimeType: string; bytes: number; fileUri?: string; data?: string };
+
+function imageMime(contentType: string | null, url: string): string {
+  const ct = (contentType || "").split(";")[0].trim().toLowerCase();
+  if (ct.startsWith("image/")) return ct;
+  const ext = (url.split("?")[0].match(/\.(png|jpe?g|webp|gif|heic|heif|avif)$/i)?.[1] || "").toLowerCase();
+  return ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext ? `image/${ext}` : ct || "image/png";
+}
+
+// resumable upload; body can be a stream (no buffering) or bytes
+async function uploadToGemini(body: ReadableStream<Uint8Array> | Uint8Array, size: number, mimeType: string, name: string): Promise<string | null> {
+  const start = await fetch(`https://generativelanguage.googleapis.com/upload/v1beta/files?key=${GEMINI_API_KEY}`, {
+    method: "POST",
+    headers: {
+      "X-Goog-Upload-Protocol": "resumable",
+      "X-Goog-Upload-Command": "start",
+      "X-Goog-Upload-Header-Content-Length": String(size),
+      "X-Goog-Upload-Header-Content-Type": mimeType,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ file: { display_name: name.slice(0, 120) } }),
+  });
+  const uploadUrl = start.headers.get("x-goog-upload-url");
+  await start.body?.cancel();
+  if (!start.ok || !uploadUrl) return null;
+  const done = await fetch(uploadUrl, {
+    method: "POST",
+    headers: { "Content-Length": String(size), "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" },
+    body,
+  });
+  if (!done.ok) {
+    await done.body?.cancel();
+    return null;
+  }
+  return (await done.json())?.file?.uri ?? null;
+}
+
+async function loadOneImage(img: LabeledImage): Promise<LoadedImage | null> {
   try {
     const res = await fetch(img.url);
     const declared = Number(res.headers.get("content-length") || 0);
-    if (!res.ok || declared > MAX_IMAGE_BYTES) {
-      await res.body?.cancel(); // don't pull big files into memory just to throw them away
+    if (!res.ok || !res.body || declared > MAX_IMAGE_BYTES) {
+      await res.body?.cancel(); // never pull an over-limit file into memory
       return null;
     }
+    const mimeType = imageMime(res.headers.get("content-type"), img.url);
+    if (declared && GEMINI_API_KEY) {
+      // size known → stream it through without buffering
+      const uri = await uploadToGemini(res.body, declared, mimeType, img.label);
+      if (uri) return { label: img.label, url: img.url, mimeType, bytes: declared, fileUri: uri };
+      // stream is used up — fetch again for the inline fallback
+      return await inlineImage(img);
+    }
+    // size unknown → read it (capped), then upload the bytes (still no base64)
     const bytes = new Uint8Array(await res.arrayBuffer());
     if (bytes.length > MAX_IMAGE_BYTES) return null;
-    return { label: img.label, mimeType: (res.headers.get("content-type") || "image/png").split(";")[0], data: encodeBase64(bytes), bytes: bytes.length };
+    const uri = GEMINI_API_KEY ? await uploadToGemini(bytes, bytes.length, mimeType, img.label) : null;
+    if (uri) return { label: img.label, url: img.url, mimeType, bytes: bytes.length, fileUri: uri };
+    return { label: img.label, url: img.url, mimeType, bytes: bytes.length, data: encodeBase64(bytes) };
   } catch {
     return null;
   }
 }
+
+// the old way, kept only as a per-image fallback
+async function inlineImage(img: LabeledImage): Promise<LoadedImage | null> {
+  try {
+    const res = await fetch(img.url);
+    if (!res.ok) {
+      await res.body?.cancel();
+      return null;
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > MAX_IMAGE_BYTES) return null;
+    return { label: img.label, url: img.url, mimeType: imageMime(res.headers.get("content-type"), img.url), bytes: bytes.length, data: encodeBase64(bytes) };
+  } catch {
+    return null;
+  }
+}
+
 async function loadImages(list: LabeledImage[]): Promise<LoadedImage[]> {
-  // 4 at a time, in priority order, stopping at the byte budget — keeps worker memory low
+  // 4 at a time, in priority order, stopping at the same byte budget as before
   const out: LoadedImage[] = [];
   let total = 0;
   for (let i = 0; i < list.length && total < MAX_TOTAL_IMAGE_BYTES; i += 4) {
-    const batch = await Promise.all(list.slice(i, i + 4).map(imageToInlineData));
+    const batch = await Promise.all(list.slice(i, i + 4).map(loadOneImage));
     for (const img of batch) {
       if (!img || total + img.bytes > MAX_TOTAL_IMAGE_BYTES) continue;
       total += img.bytes;
@@ -335,7 +405,7 @@ const SYSTEM_PROMPT = `You extract FACTS about a designer from their resume and 
 
 Hard rules:
 1. Only report what the source actually contains. If something isn't there, set status "not_found" and leave value, source and evidence empty. An empty answer is always better than a guess.
-2. "evidence" is the EXACT text from the source (copy it, max ~200 characters), or for something only visible in an image, a short literal description of what the image shows ("Headshot photo at top of About page"). Never paraphrase into evidence.
+2. "evidence" is the EXACT words from the source (copy them, max ~200 characters) — including words you read inside an image. For something seen in an image that has no words (a face, a tool icon, a client logo), evidence is ONLY the image label, e.g. "Page image 2" — never describe the image. Never paraphrase into evidence.
 3. "source" names where you found it, using the labels in the input: "Resume", "Resume (PDF)", "Portfolio (PDF)", "Portfolio page <url>", "Linked work [L3]", or the image label. One source per fact; pick the clearest.
 4. "status": stated = written explicitly; calculated = worked out from stated facts (show the working in reasoning); inferred = a reasoned read of the evidence (explain why in reasoning); not_found = absent.
 5. "reasoning": one short sentence on how you decided. For calculated values, show the arithmetic.
@@ -350,10 +420,12 @@ Hard rules:
 14. Sector: from the clients and projects, which of B2B, B2C, D2C, B2B2C, Government / Non-profit the work serves — comma-separated, most common first. "Not clear" if you can't tell.
 15. Personal statement: their own summary/bio/about text, copied as written (trim to ~400 characters).
 16. Contact & social links: the "Contact & social links found in the portfolio's page code" section is authoritative. Report every social link listed there in social_links, and use its emails for the email fact when the resume has none. Source label "Portfolio page code"; evidence = the URL or email itself.
-17. Photo: find the person's own face/portrait in ANY attached image — a Photo candidate, a Page image (even a big banner with text around the face) or a page screenshot. Not a project mockup, a model in a project, a logo or an illustration. Set photo.value to that image's EXACT URL (the URL is in its label), status "stated", source = the image label, evidence = a short literal description. Then set photo_crop.box to the face + shoulders area in that image as [ymin, xmin, ymax, xmax], each 0–1000 of the image's height/width (so the face can be shown cut out of a larger image). If the image is already just the portrait, box = [0, 0, 1000, 1000]. Never put a description in photo.value. If no image shows the person, not_found and photo_crop.box = [].
+17. Photo: find the person's own face/portrait in ANY attached image — a Photo candidate, a Page image (even a big banner with text around the face) or a page screenshot. Not a project mockup, a model in a project, a logo or an illustration. Set photo.value to that image's EXACT URL (the URL is in its label), status "stated", source = the image label, evidence = the image label. Then set photo_crop.box to the face + shoulders area in that image as [ymin, xmin, ymax, xmax], each 0–1000 of the image's height/width (so the face can be shown cut out of a larger image). If the image is already just the portrait, box = [0, 0, 1000, 1000]. Never put a description in photo.value. If no image shows the person, not_found and photo_crop.box = [].
 18. Text INSIDE images counts as written text. Many portfolios put the name ("Hi, I'm Priya"), the bio and the experience list inside a banner image. Read every "Page image" and screenshot; facts found there are "stated", source = the image label, evidence = the words exactly as they appear in the image.
 19. Emails/phones/links that are template placeholders (your@email.com, name@example.com, 123-456-7890, "#") are NOT the person's — ignore them.
-20. Be consistent: the same input must give the same answer. Don't skip a field because it's tedious; check every page, every image and the page-code links section before saying not_found.`;
+20. Be consistent: the same input must give the same answer. Don't skip a field because it's tedious; check every page, every image and the page-code links section before saying not_found.
+21. Never repeat yourself. Each list item appears once; if you notice you're writing the same words again, stop and move to the next field.
+22. Keep every string short: values and summaries are a few words, reasoning is one sentence. Never describe what an image looks like.`;
 
 const FACT = (description: string) => ({
   type: "OBJECT",
@@ -362,11 +434,13 @@ const FACT = (description: string) => ({
     value: { type: "STRING", description: "The fact itself. Empty string if not_found." },
     status: { type: "STRING", enum: ["stated", "calculated", "inferred", "not_found"] },
     source: { type: "STRING", description: "Where it was found (input label). Empty if not_found." },
-    evidence: { type: "STRING", description: "Exact source text (or literal image description). Empty if not_found." },
+    evidence: { type: "STRING", description: "Exact quoted words, max 200 chars. For a wordless thing in an image: only the image label (e.g. 'Page image 2'). Never a description. Empty if not_found." },
     reasoning: { type: "STRING", description: "One short sentence: how this was decided." },
   },
   required: ["value", "status", "source", "evidence", "reasoning"],
 });
+// No maxItems here: Gemini rejects schemas with many array limits ("too many
+// states"). Duplicates / runaway lists are handled in code (tidyLists).
 const LIST = (description: string, props: Record<string, unknown>, required: string[]) => ({
   type: "ARRAY",
   description,
@@ -375,7 +449,7 @@ const LIST = (description: string, props: Record<string, unknown>, required: str
     properties: {
       ...props,
       source: { type: "STRING", description: "Where it was found (input label)." },
-      evidence: { type: "STRING", description: "Exact source text, max ~200 chars." },
+      evidence: { type: "STRING", description: "Exact quoted words, max 200 chars; for an icon/logo in an image only the image label. Never a description." },
     },
     required: [...required, "source", "evidence"],
   },
@@ -462,7 +536,7 @@ const RESPONSE_SCHEMA = {
 
 /* ── providers (same fallback pattern as analyze-profile-data) ──────────── */
 
-type ProviderInput = { rawText: string; images: LoadedImage[]; pdfDocs: Array<{ label: string; url: string }> };
+type ProviderInput = { rawText: string; images: LoadedImage[]; pdfDocs: Array<{ label: string; url: string }>; geminiPdfParts?: Array<unknown | null> };
 type ProviderResult = { ok: true; facts: Record<string, unknown>; model: string; imagesUsed: number; documentsUsed: string[] } | { ok: false; error: string };
 
 const contentIntro = (rawText: string) =>
@@ -481,37 +555,125 @@ function parseJsonOutput(raw: string): Record<string, unknown> | null {
   }
 }
 
+// Gemini sometimes gets stuck repeating one list item until it runs out of
+// tokens. If that happens, retry once with a little more randomness (which
+// breaks the loop) and half the images.
 async function runGemini(input: ProviderInput): Promise<ProviderResult> {
+  if (!input.geminiPdfParts) input.geminiPdfParts = await Promise.all(input.pdfDocs.map(pdfToPart));
+  const first = await runGeminiOnce(input, 0.1);
+  if (first.ok || !("looped" in first)) return first;
+  const retry = await runGeminiOnce({ ...input, images: input.images.slice(0, Math.ceil(input.images.length / 2)) }, 0.6);
+  return retry.ok ? retry : { ok: false, error: `${first.error} | retry: ${retry.error}` };
+}
+
+async function runGeminiOnce(input: ProviderInput, temperature: number): Promise<ProviderResult & { looped?: boolean }> {
   if (!GEMINI_API_KEY) return { ok: false, error: "GEMINI_API_KEY not set" };
   const images = input.images.slice(0, MAX_IMAGES_GEMINI);
-  const pdfParts = await Promise.all(input.pdfDocs.map(pdfToPart));
+  const pdfParts = input.geminiPdfParts ?? await Promise.all(input.pdfDocs.map(pdfToPart));
   const docs = input.pdfDocs.map((d, i) => ({ ...d, part: pdfParts[i] })).filter((d) => d.part);
   const parts: unknown[] = [
     { text: contentIntro(input.rawText) },
     ...docs.flatMap((d) => [{ text: docNote(d.label) }, d.part]),
-    ...images.flatMap((img) => [{ text: imageNote(img.label) }, { inlineData: { mimeType: img.mimeType, data: img.data } }]),
+    ...images.flatMap((img) => [
+      { text: imageNote(img.label) },
+      img.fileUri ? { fileData: { mimeType: img.mimeType, fileUri: img.fileUri } } : { inlineData: { mimeType: img.mimeType, data: img.data } },
+    ]),
     { text: FINAL_ASK },
   ];
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`, {
+    // streamed, so a loop is caught after a few seconds instead of after
+    // the whole token budget is burned
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:streamGenerateContent?alt=sse&key=${GEMINI_API_KEY}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
         contents: [{ role: "user", parts }],
-        generationConfig: { temperature: 0, maxOutputTokens: 12000, responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
+        generationConfig: { temperature, maxOutputTokens: 16000, responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
       }),
     });
-    if (!res.ok) return { ok: false, error: `Gemini ${res.status}: ${(await res.text()).slice(0, 300)}` };
-    const data = await res.json();
-    const raw: string = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-    if (!raw) return { ok: false, error: `Gemini returned no text (reason: ${data?.candidates?.[0]?.finishReason ?? data?.promptFeedback?.blockReason ?? "unknown"})` };
+    if (!res.ok || !res.body) return { ok: false, error: `Gemini ${res.status}: ${(await res.text()).slice(0, 300)}` };
+
+    let raw = "";
+    let finish = "";
+    let blocked = "";
+    let buf = "";
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let lastCheck = 0;
+    const takeLine = (line: string) => {
+      if (!line.startsWith("data:")) return;
+      try {
+        const ev = JSON.parse(line.slice(5));
+        const c = ev?.candidates?.[0];
+        raw += (c?.content?.parts ?? []).map((x: { text?: string }) => x.text ?? "").join("");
+        if (c?.finishReason) finish = c.finishReason;
+        if (ev?.promptFeedback?.blockReason) blocked = ev.promptFeedback.blockReason;
+      } catch { /* not a complete event */ }
+    };
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        takeLine(buf.trim()); // last event may have no trailing newline
+        break;
+      }
+      buf += value;
+      const lines = buf.split("\n");
+      buf = lines.pop() ?? "";
+      for (const line of lines) takeLine(line.trim());
+      if (raw.length - lastCheck > 2000) {
+        lastCheck = raw.length;
+        const loop = findLoop(raw);
+        if (loop) {
+          await reader.cancel();
+          return { ok: false, looped: true, error: `Gemini got stuck repeating itself after ${raw.length} chars, repeating: "${loop.replace(/\s+/g, " ").slice(0, 140)}"` };
+        }
+      }
+    }
+    if (!raw) return { ok: false, error: `Gemini returned no text (reason: ${finish || blocked || "unknown"})` };
     const facts = parseJsonOutput(raw);
-    if (!facts) return { ok: false, error: `Gemini JSON parse failed: ${raw.slice(0, 200)}` };
-    return { ok: true, facts, model: GEMINI_MODEL, imagesUsed: images.length, documentsUsed: docs.map((d) => d.label) };
+    if (!facts) {
+      if (finish === "MAX_TOKENS") {
+        return { ok: false, looped: true, error: `Gemini's answer hit the output limit (${raw.length} chars). Ends with: …${raw.slice(-160).replace(/\s+/g, " ")}` };
+      }
+      return { ok: false, error: `Gemini JSON parse failed (finish: ${finish || "?"}): …${raw.slice(-200)}` };
+    }
+    return { ok: true, facts: tidyLists(facts), model: GEMINI_MODEL, imagesUsed: images.length, documentsUsed: docs.map((d) => d.label) };
   } catch (err) {
     return { ok: false, error: `Gemini request failed: ${(err as Error).message}` };
   }
+}
+
+// A loop = the tail of the output already appears several times before it.
+function findLoop(text: string): string | null {
+  if (text.length < 4000) return null;
+  // long windows only: normal answers repeat short bits ("source": "Portfolio
+  // page …", shared evidence lines) but never 400+ identical characters 3×
+  for (const n of [400, 900]) {
+    const tail = text.slice(-n);
+    let count = 0;
+    for (let i = text.indexOf(tail); i !== -1 && i < text.length - n; i = text.indexOf(tail, i + 1)) count++;
+    if (count >= 3) return tail;
+  }
+  return null;
+}
+
+// Drop exact duplicate list items and cap each list, so a half-loop that
+// still produced valid JSON doesn't flood the review page.
+const LIST_KEYS = ["work", "education", "certifications", "clients", "testimonials", "social_links", "books", "articles", "tools"];
+function tidyLists(facts: Record<string, unknown>): Record<string, unknown> {
+  for (const k of LIST_KEYS) {
+    const arr = facts[k];
+    if (!Array.isArray(arr)) continue;
+    const seen = new Set<string>();
+    facts[k] = arr.filter((item) => {
+      const { source: _s, evidence: _e, ...core } = (item ?? {}) as Record<string, unknown>;
+      const key = JSON.stringify(core).toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, 40);
+  }
+  return facts;
 }
 
 // deno-lint-ignore no-explicit-any
@@ -540,7 +702,7 @@ async function runMistral(input: ProviderInput): Promise<ProviderResult> {
   const content = [
     { type: "text", text: contentIntro(input.rawText) },
     ...input.pdfDocs.flatMap((d) => [{ type: "text", text: docNote(d.label) }, { type: "document_url", document_url: d.url }]),
-    ...images.flatMap((img) => [{ type: "text", text: imageNote(img.label) }, { type: "image_url", image_url: `data:${img.mimeType};base64,${img.data}` }]),
+    ...images.flatMap((img) => [{ type: "text", text: imageNote(img.label) }, { type: "image_url", image_url: img.data ? `data:${img.mimeType};base64,${img.data}` : img.url }]),
     { type: "text", text: FINAL_ASK },
   ];
   const send = (responseFormat: unknown, system: string) =>
