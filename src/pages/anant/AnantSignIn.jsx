@@ -10,7 +10,7 @@ const ACCENT    = "#2563eb";
 const ANU_ORIGIN = "https://anu.evolvedesign.academy";
 const REDIRECT  = `${ANU_ORIGIN}/portfolio-review/form`;
 async function sendSignInEmail(toEmail) {
-  await fetch("/api/send-person-invite", {
+  await fetch("/api/notify?action=send-person-invite", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: toEmail, role: "student" })

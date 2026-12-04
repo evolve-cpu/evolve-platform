@@ -17,7 +17,7 @@ import PlatformReportTab from "./PlatformReportTab";
 import SuccessMetricsTab from "./SuccessMetricsTab";
 import PaymentsTab from "./PaymentsTab";
 import ProfileFactsTab from "./ProfileFactsTab";
-import { supabaseAdmin, callAdminApi } from "../../supabaseAdminClient";
+import { supabaseAdmin, callAdminApi, authHeader } from "../../supabaseAdminClient";
 import { useNavigate } from "react-router-dom";
 import {
   BarChart,
@@ -72,7 +72,7 @@ function parseStreams(val) {
 // const ANU_ORIGIN_URL = "http://localhost:8080";
 
 async function sendANUPersonInvite(email, role) {
-  await fetch("/api/send-person-invite", {
+  await fetch("/api/notify?action=send-person-invite", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, role })
@@ -251,6 +251,7 @@ async function sendReportNotifications(review, reportUrl) {
   if (!recipients.length) return;
 
   // 3. Send email to each recipient
+  const auth = await authHeader();
   await Promise.all(recipients.map((r) => {
     const rName = [r.first_name, r.last_name].filter(Boolean).join(" ") || "there";
     const htmlContent = `
@@ -293,9 +294,9 @@ async function sendReportNotifications(review, reportUrl) {
           This notification was sent to you as part of the Anant National University × evolve portfolio review programme.
         </p>
       </div>`;
-    return fetch("/api/send-brevo-email", {
+    return fetch("/api/notify?action=send-brevo-email", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...auth },
       body: JSON.stringify({
         sender: { name: "Anant National University × evolve", email: "noreply@evolvedesign.academy" },
         to: [{ email: r.anu_email, name: rName }],
@@ -394,9 +395,9 @@ function ReviewUploadCell({ review, onDone }) {
           <hr style="border:none;border-top:1px solid rgba(255,255,255,0.08);margin:36px 0 20px" />
           <p style="font-size:12px;color:rgba(255,255,255,0.28);margin:0">We'd love to hear what you thought of the experience. There's a quick feedback form on the report page.</p>
         </div>`;
-      const brevoRes = await fetch("/api/send-brevo-email", {
+      const brevoRes = await fetch("/api/notify?action=send-brevo-email", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(await authHeader()) },
         body: JSON.stringify({
           sender: {
             name: "Anant National University x evolve",

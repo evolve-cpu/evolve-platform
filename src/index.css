@@ -270,6 +270,27 @@ textarea,
   background-color: rgba(255, 255, 255, 0.28);
 }
 
+/* sleek dark scrollbar for internally-scrolling panels on yellow
+   (e.g. the creator application form column on desktop) */
+.yellow-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 0, 0, 0.35) transparent;
+}
+.yellow-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+.yellow-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 8px 0;
+}
+.yellow-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(0, 0, 0, 0.35);
+  border-radius: 9999px;
+}
+.yellow-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(0, 0, 0, 0.6);
+}
+
 /* "evolve verified" profile header — a soft metallic highlight that sweeps
    left → right across the gold card on a loop. */
 .verified-gloss::after {

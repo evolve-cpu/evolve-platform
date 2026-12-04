@@ -993,7 +993,7 @@ export const earnWithEvolve = {
   },
 
   faq: {
-    heading: "stuff you're\nprobably\nwondering.",
+    heading: "Stuff you're\nprobably\nwondering.",
     headingMobile: "Stuff you're\nprobably\nwondering.",
     items: [
       {

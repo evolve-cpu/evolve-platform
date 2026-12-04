@@ -76,7 +76,7 @@
 //     setStatus(null);
 
 //     try {
-//       const res = await fetch("/api/contact", {
+//       const res = await fetch("/api/notify?action=contact", {
 //         method: "POST",
 //         headers: {
 //           "Content-Type": "application/json"
@@ -425,7 +425,7 @@ const ContactModal = ({ isOpen, onClose }) => {
     setStatus(null);
 
     try {
-      const res = await fetch("/api/contact", {
+      const res = await fetch("/api/notify?action=contact", {
         method: "POST",
         headers: {
           "Content-Type": "application/json"

@@ -24,6 +24,30 @@
     },
     "rewrites": [
         {
+            "source": "/api/contact",
+            "destination": "/api/notify?action=contact"
+        },
+        {
+            "source": "/api/send-org-invite",
+            "destination": "/api/notify?action=send-org-invite"
+        },
+        {
+            "source": "/api/send-person-invite",
+            "destination": "/api/notify?action=send-person-invite"
+        },
+        {
+            "source": "/api/send-brevo-email",
+            "destination": "/api/notify?action=send-brevo-email"
+        },
+        {
+            "source": "/api/request-program",
+            "destination": "/api/notify?action=request-program"
+        },
+        {
+            "source": "/api/waitlist-join",
+            "destination": "/api/notify?action=waitlist-join"
+        },
+        {
             "source": "/(.*)",
             "destination": "/app-shell.html"
         }

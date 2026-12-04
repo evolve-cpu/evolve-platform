@@ -559,7 +559,7 @@ export default function Payment() {
         return;
       }
 
-      const res = await fetch("/api/waitlist-join", {
+      const res = await fetch("/api/notify?action=waitlist-join", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

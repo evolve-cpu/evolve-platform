@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, Fragment } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { supabase } from "../../supabaseClient";
-import { supabaseAdmin } from "../../supabaseAdminClient";
+import { supabaseAdmin, authHeader } from "../../supabaseAdminClient";
 import { anant_logo } from "../../assets/images/Community";
 import { useAnantTheme } from "../../context/AnantThemeContext";
 
@@ -38,9 +38,9 @@ async function sendSubmissionConfirmation(toEmail, toName) {
       <hr style="border:none;border-top:1px solid rgba(255,255,255,0.08);margin:28px 0 20px" />
       <p style="font-size:12px;color:rgba(255,255,255,0.28);margin:0">This email is for ${toEmail}. If this wasn't you, please ignore it.</p>
     </div>`;
-  await fetch("/api/send-brevo-email", {
+  await fetch("/api/notify?action=send-brevo-email", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(await authHeader()) },
     body: JSON.stringify({
       sender: { name: "Anant National University x evolve", email: "noreply@evolvedesign.academy" },
       to: [{ email: toEmail, name: toName || "" }],

@@ -85,20 +85,22 @@ const CtaButton = ({
   </button>
 );
 
-// TODO: point at the creator program sign-up once it exists.
+// Creator program application form (src/pages/CreatorApplication.jsx)
+const APPLY_PATH = "/earn-with-evolve/apply";
+
 const IWantInButton = ({ trackLabel, mobile = false }) => {
   const navigate = useNavigate();
   return (
     <CtaButton
       label={COPY.hero.cta}
       cta={`i_want_in_${trackLabel}`}
-      onClick={() => navigate("/app")}
+      onClick={() => navigate(APPLY_PATH)}
       mobile={mobile}
     />
   );
 };
 
-// TODO: point at the rewards breakdown once it exists.
+// TODO: open the creator program PDF handbook once it's shared.
 const ExploreRewardsButton = ({ trackLabel, mobile = false }) => {
   const navigate = useNavigate();
   return (
@@ -112,14 +114,13 @@ const ExploreRewardsButton = ({ trackLabel, mobile = false }) => {
   );
 };
 
-// TODO: point at the creator program application form once it exists.
 const ApplyButton = ({ trackLabel, mobile = false }) => {
   const navigate = useNavigate();
   return (
     <CtaButton
       label={COPY.closing.cta}
       cta={`apply_${trackLabel}`}
-      onClick={() => navigate("/app")}
+      onClick={() => navigate(APPLY_PATH)}
       mobile={mobile}
       fullWidth={mobile}
       thinBorder

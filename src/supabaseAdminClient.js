@@ -11,7 +11,9 @@ import { supabase } from "./supabaseClient";
 // goes straight from the browser to Storage (no size limit from the API).
 // getPublicUrl is plain string building, done locally.
 
-async function authHeader() {
+// Also used by callers of /api/notify?action=send-brevo-email, which
+// refuses anonymous requests.
+export async function authHeader() {
   const { data } = await supabase.auth.getSession();
   const token = data?.session?.access_token;
   return token ? { Authorization: `Bearer ${token}` } : {};

@@ -866,7 +866,7 @@ export default function InstitutePublicPage() {
 
   async function sendInviteEmail(email, role, token) {
     try {
-      await fetch("/api/send-org-invite", {
+      await fetch("/api/notify?action=send-org-invite", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1091,7 +1091,7 @@ export default function InstitutePublicPage() {
     if (!reqMessage.trim()) return;
     setReqSubmitting(true);
     try {
-      const res = await fetch("/api/request-program", {
+      const res = await fetch("/api/notify?action=request-program", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

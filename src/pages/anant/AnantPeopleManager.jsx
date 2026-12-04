@@ -18,7 +18,7 @@ function parseCSV(raw) {
 
 /* ── single-person invite ── */
 async function generateAndSend({ email, role }) {
-  const res = await fetch("/api/send-person-invite", {
+  const res = await fetch("/api/notify?action=send-person-invite", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, role })
