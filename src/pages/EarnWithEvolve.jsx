@@ -100,14 +100,16 @@ const IWantInButton = ({ trackLabel, mobile = false }) => {
   );
 };
 
-// TODO: open the creator program PDF handbook once it's shared.
+// Creator program PDF handbook
+const HANDBOOK_URL =
+  "https://drive.google.com/file/d/1sg_K9ASVaSntbK7EmgRlG1TYKCcYONBV/view?usp=sharing";
+
 const ExploreRewardsButton = ({ trackLabel, mobile = false }) => {
-  const navigate = useNavigate();
   return (
     <CtaButton
       label={COPY.rewards.cta}
       cta={`explore_rewards_${trackLabel}`}
-      onClick={() => navigate("/app")}
+      onClick={() => window.open(HANDBOOK_URL, "_blank", "noopener,noreferrer")}
       mobile={mobile}
       fullWidth={mobile}
     />
