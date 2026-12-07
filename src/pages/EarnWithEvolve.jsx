@@ -122,7 +122,6 @@ const ApplyButton = ({ trackLabel, mobile = false }) => {
       cta={`apply_${trackLabel}`}
       onClick={() => navigate(APPLY_PATH)}
       mobile={mobile}
-      fullWidth={mobile}
       thinBorder
     />
   );
@@ -971,7 +970,7 @@ const EarnWithEvolve = () => {
           >
             {renderWithBreaks(COPY.closing.bodyMobile)}
           </p>
-          <div className="w-full mt-12">
+          <div className="mt-12">
             <ApplyButton trackLabel="closing_mobile" mobile />
           </div>
         </div>

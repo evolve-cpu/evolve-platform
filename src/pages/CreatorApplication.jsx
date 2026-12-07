@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId, useRef } from "react";
 import { Link } from "react-router-dom";
 import SEO from "../components/SEO";
 import { useAuth } from "../hooks/useAuth";
@@ -200,7 +200,8 @@ function TextField({
 }
 
 /* Radio (single) or checkbox (multi) group, drawn as bordered option rows.
-   An "Other" option reveals a free-text input. */
+   With `dropdown`, the rows sit in a panel that opens from a select-style
+   trigger. An "Other" option reveals a free-text input. */
 function ChoiceGroup({
   name,
   label,
@@ -212,81 +213,204 @@ function ChoiceGroup({
   onOtherText,
   touched,
   valid,
-  hint
+  hint,
+  dropdown = false
 }) {
-  const labelId = `${name}-label`;
+  // the form is rendered twice (desktop + mobile), so ids must be per-instance
+  const uid = useId();
+  const labelId = `${uid}-label`;
+  const valueId = `${uid}-value`;
+  const panelId = `${uid}-panel`;
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef(null);
+  const triggerRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e) => {
+      if (!boxRef.current?.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open]);
+
+  const closeToTrigger = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+  const onPanelKeyDown = (e) => {
+    // Enter would otherwise submit the whole form from inside the panel
+    if (e.key === "Escape" || e.key === "Enter") {
+      e.preventDefault();
+      closeToTrigger();
+    }
+  };
+
   const isChecked = (opt) => (multiple ? value.includes(opt) : value === opt);
   const toggle = (opt) => {
     if (!multiple) return onChange(opt);
     onChange(isChecked(opt) ? value.filter((v) => v !== opt) : [...value, opt]);
   };
   const otherOn = isChecked(OTHER);
+  const selected = multiple ? value : value ? [value] : [];
+
+  const rows = options.map((opt) => {
+    const checked = isChecked(opt);
+    return (
+      <label
+        key={opt}
+        // a real pointer click picks and closes; arrow keys (detail 0) only move
+        onClick={(e) => {
+          if (!dropdown || multiple || e.detail === 0) return;
+          // select here: closing unmounts the radio before its own change fires
+          e.preventDefault();
+          toggle(opt);
+          closeToTrigger();
+        }}
+        className={`relative flex items-start gap-3 rounded-xl px-3 py-2.5 cursor-pointer transition-colors ${
+          checked ? "bg-black/10" : "hover:bg-black/5"
+        }`}
+      >
+        <input
+          type={multiple ? "checkbox" : "radio"}
+          name={name}
+          value={opt}
+          checked={checked}
+          onChange={() => toggle(opt)}
+          className="sr-only peer"
+        />
+        <span
+          aria-hidden="true"
+          className={`mt-0.5 flex-none w-5 h-5 border-2 border-black flex items-center justify-center peer-focus-visible:ring-2 peer-focus-visible:ring-black peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-evolve-yellow ${
+            multiple ? "rounded-md" : "rounded-full"
+          } ${checked ? "bg-black" : ""}`}
+        >
+          {checked &&
+            (multiple ? (
+              <svg width="12" height="12" viewBox="0 0 20 20" fill="none">
+                <path
+                  d="M4 10.5l4 4L16 6"
+                  stroke="#FFD007"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            ) : (
+              <span className="w-2 h-2 rounded-full bg-evolve-yellow" />
+            ))}
+        </span>
+        <span className="font-bold text-black text-[15px] md:text-[16px] leading-snug">
+          {opt}
+        </span>
+      </label>
+    );
+  });
+
+  const otherInput = otherOn && (
+    <input
+      type="text"
+      value={otherText}
+      onChange={(e) => onOtherText(e.target.value)}
+      placeholder="Tell us more"
+      aria-label={`${label} — other`}
+      className={`border-2 border-black bg-transparent placeholder-black/50 font-bold text-black outline-none text-[15px] ${
+        dropdown
+          ? "w-full rounded-2xl px-4 py-3"
+          : "mx-3 mb-2 mt-1 rounded-xl px-3 py-2.5"
+      }`}
+    />
+  );
 
   return (
-    <fieldset className="flex flex-col gap-2" aria-labelledby={labelId}>
+    <fieldset className="min-w-0 flex flex-col gap-2" aria-labelledby={labelId}>
       <FieldLabel id={labelId}>{label}</FieldLabel>
       {hint && <p className="text-[13px] text-black/60 -mt-1">{hint}</p>}
-      <div
-        className={`rounded-2xl border-2 ${borderFor(
-          touched,
-          valid
-        )} p-2 flex flex-col gap-1 transition-colors`}
-      >
-        {options.map((opt) => {
-          const checked = isChecked(opt);
-          return (
-            <label
-              key={opt}
-              className={`flex items-start gap-3 rounded-xl px-3 py-2.5 cursor-pointer transition-colors ${
-                checked ? "bg-black/10" : "hover:bg-black/5"
-              }`}
+      {dropdown ? (
+        <>
+          <div
+            ref={boxRef}
+            className="relative"
+            onBlur={(e) => {
+              // tabbing out closes it
+              if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
+                setOpen(false);
+            }}
+          >
+            <button
+              ref={triggerRef}
+              type="button"
+              aria-expanded={open}
+              aria-controls={open ? panelId : undefined}
+              aria-labelledby={`${labelId} ${valueId}`}
+              onClick={() => setOpen((o) => !o)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setOpen(false);
+              }}
+              className={`w-full flex items-center gap-3 rounded-2xl px-4 py-3 md:py-3.5 border-2 ${borderFor(
+                touched,
+                valid
+              )} text-left font-bold text-[15px] md:text-[16px] text-black transition-colors`}
             >
-              <input
-                type={multiple ? "checkbox" : "radio"}
-                name={name}
-                value={opt}
-                checked={checked}
-                onChange={() => toggle(opt)}
-                className="sr-only peer"
-              />
               <span
-                aria-hidden="true"
-                className={`mt-0.5 flex-none w-5 h-5 border-2 border-black flex items-center justify-center peer-focus-visible:ring-2 peer-focus-visible:ring-black peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-evolve-yellow ${
-                  multiple ? "rounded-md" : "rounded-full"
-                } ${checked ? "bg-black" : ""}`}
+                id={valueId}
+                className={`flex-1 min-w-0 truncate ${selected.length ? "" : "text-black/50"}`}
               >
-                {checked &&
-                  (multiple ? (
-                    <svg width="12" height="12" viewBox="0 0 20 20" fill="none">
-                      <path
-                        d="M4 10.5l4 4L16 6"
-                        stroke="#FFD007"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  ) : (
-                    <span className="w-2 h-2 rounded-full bg-evolve-yellow" />
-                  ))}
+                {selected.length
+                  ? selected.join(", ")
+                  : multiple
+                    ? "Select all that apply"
+                    : "Select one"}
               </span>
-              <span className="font-bold text-black text-[15px] md:text-[16px] leading-snug">
-                {opt}
-              </span>
-            </label>
-          );
-        })}
-        {otherOn && (
-          <input
-            type="text"
-            value={otherText}
-            onChange={(e) => onOtherText(e.target.value)}
-            placeholder="Tell us more"
-            aria-label={`${label} — other`}
-            className="mx-3 mb-2 mt-1 rounded-xl px-3 py-2.5 bg-transparent border-2 border-black placeholder-black/50 font-bold text-black outline-none text-[15px]"
-          />
-        )}
-      </div>
+              {selected.length > 1 && (
+                <span
+                  aria-hidden="true"
+                  className="flex-none rounded-full bg-black text-evolve-yellow text-[12px] px-2 py-0.5"
+                >
+                  {selected.length}
+                </span>
+              )}
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+                className={`flex-none transition-transform ${open ? "rotate-180" : ""}`}
+              >
+                <path
+                  d="M6 9l6 6 6-6"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+            {open && (
+              <div
+                id={panelId}
+                onKeyDown={onPanelKeyDown}
+                className="absolute z-20 left-0 right-0 top-full mt-1 max-h-72 overflow-y-auto rounded-2xl border-2 border-black bg-evolve-yellow p-2 flex flex-col gap-1"
+                style={{ boxShadow: "4px 4px 0 0 #BF9C05" }}
+              >
+                {rows}
+              </div>
+            )}
+          </div>
+          {otherInput}
+        </>
+      ) : (
+        <div
+          className={`rounded-2xl border-2 ${borderFor(
+            touched,
+            valid
+          )} p-2 flex flex-col gap-1 transition-colors`}
+        >
+          {rows}
+          {otherInput}
+        </div>
+      )}
       {touched && !valid && (
         <p className="text-[13px] font-semibold text-red-700">
           {otherOn && !otherText.trim()
@@ -550,6 +674,7 @@ export default function CreatorApplication() {
       />
       <ChoiceGroup
         name="describesYou"
+        dropdown
         label="What describes you the best?"
         options={DESCRIBES_OPTIONS}
         value={form.describesYou}
@@ -589,6 +714,7 @@ export default function CreatorApplication() {
       />
       <ChoiceGroup
         name="followers"
+        dropdown
         label="Approximately how many followers do you have on each platform?"
         options={FOLLOWER_OPTIONS}
         value={form.followers}
@@ -601,6 +727,7 @@ export default function CreatorApplication() {
       />
       <ChoiceGroup
         name="frequency"
+        dropdown
         label="How frequently do you create and publish content?"
         options={FREQUENCY_OPTIONS}
         value={form.frequency}
@@ -613,6 +740,7 @@ export default function CreatorApplication() {
       />
       <ChoiceGroup
         name="primaryFollowers"
+        dropdown
         label="Who are your primary followers?"
         options={PRIMARY_FOLLOWER_OPTIONS}
         multiple
@@ -637,6 +765,7 @@ export default function CreatorApplication() {
       />
       <ChoiceGroup
         name="usedOnEvolve"
+        dropdown
         label="What have you used or participated in on evolve?"
         options={USED_ON_EVOLVE_OPTIONS}
         multiple
@@ -650,6 +779,7 @@ export default function CreatorApplication() {
       />
       <ChoiceGroup
         name="contentTypes"
+        dropdown
         label="What kind of content do you enjoy creating?"
         options={CONTENT_TYPE_OPTIONS}
         multiple
@@ -663,6 +793,7 @@ export default function CreatorApplication() {
       />
       <ChoiceGroup
         name="themes"
+        dropdown
         label="Which evolve content themes interest you the most?"
         options={THEME_OPTIONS}
         multiple

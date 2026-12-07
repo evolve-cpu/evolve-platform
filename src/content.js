@@ -928,11 +928,10 @@ export const earnWithEvolve = {
     eyebrow: "evolve creator program",
     // \n marks the line breaks
     heading: "Post your real\nevolve story.\nGet rewarded for it.",
-    headingMobile: "post your real\nevolve story.\nget rewarded\nfor it.",
-    body: "Try evolve, post about it on linkedin, instagram or\nyoutube, and earn vouchers, refunds and evolve credit.",
-    bodyMobile:
-      "try evolve, post about it on linkedin,\ninstagram or youtube, and earn\nvouchers, refunds and evolve credit.",
-    cta: "I want in",
+    headingMobile: "Post your real\nevolve story.\nGet rewarded\nfor it.",
+    body: "Try evolve, post about it on socials, and earn rewards.",
+    bodyMobile: "Try evolve, post about it on socials,\nand earn rewards.",
+    cta: "Join Programme",
     secondaryCta: "See how it works"
   },
 
@@ -1019,16 +1018,24 @@ export const earnWithEvolve = {
       {
         q: "Can evolve use my post?",
         a: "We'll reshare it on our channels with credit. We'll never put it in paid ads without asking you first."
+      },
+      {
+        q: "Do I have to post regularly to be part of the program?",
+        a: "Nope. there's no minimum and no quota. Post when you've got something real to share, and skip it when you don't."
+      },
+      {
+        q: "I don't post much. Can I still apply?",
+        a: "Yes. how often you post isn't part of how we pick creators. What matters is that you've actually used evolve and that what you post is your own."
       }
     ]
   },
 
   closing: {
     heading: "Got an evolve story brewing?\nLet's reward it.",
-    headingMobile: "got an evolve\nstory\nbrewing?\nlet's reward it.",
+    headingMobile: "Got an evolve\nstory\nbrewing?\nLet's reward it.",
     body: "Tell us a bit about you. Spots are limited and we're inviting\ncreators in batches.",
     bodyMobile:
-      "tell us a bit about you.\nspots are limited and\nwe're inviting creators in\nbatches.",
-    cta: "Apply to the creator program"
+      "Tell us a bit about you.\nSpots are limited and\nwe're inviting creators in\nbatches.",
+    cta: "Join Programme"
   }
 };
