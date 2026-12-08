@@ -1,6 +1,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { extractText, getDocumentProxy } from "npm:unpdf";
+// unpdf (PDF reader) is pinned and loaded only when a PDF is read: an unpinned
+// top-level import pulled a new release at deploy time and caused BOOT_ERROR.
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 
@@ -507,6 +508,7 @@ async function extractPdf(fileUrl: string): Promise<{ ok: boolean; text: string;
       return { ok: true, text: "", links: [] };
     }
     const buf = new Uint8Array(await res.arrayBuffer());
+    const { extractText, getDocumentProxy } = await import("npm:unpdf@1.8.1");
     const pdf = await getDocumentProxy(buf);
 
     const links = new Set<string>();
@@ -662,6 +664,8 @@ const MAX_OUTLINKS = 6; // links actually opened, first wave
 const MAX_PROFILE_EXPANSION = 3; // extra project pages pulled from a linked Behance/Dribbble profile
 const MAX_RECORDED_OUTLINKS = 20; // over-budget links are still listed (unopened) so the AI knows they exist
 const MAX_SOCIAL_LINKS = 10;
+const MAX_PLATFORM_PROFILES = 3; // the person's own Behance/Dribbble profiles — always opened, outside MAX_OUTLINKS
+const PROFILE_TEXT_LEN = 5000;
 const OUTLINK_TEXT_LEN = 3000;
 const MAX_IMAGES_PER_OUTLINK = 3;
 const OUTLINK_TIMEOUT_MS = 50000;
@@ -686,6 +690,9 @@ type Outlink = {
   image_urls: string[];
   note?: string;
   project_links?: string[];
+  tools?: string[]; // "Tools" listed on a Behance project
+  // the person's own Behance/Dribbble profile: bio, location, work history, photo
+  profile?: { name: string; name_match: boolean | null; text: string; photo_url: string | null };
 };
 
 const SOCIAL_HOSTS = [
@@ -702,11 +709,13 @@ const BEHANCE_RESERVED = new Set([
   "search", "galleries", "joblist", "jobs", "hire", "signup", "login", "about", "blog", "assets", "live",
   "onboarding", "for_you", "following", "privacy", "terms", "misc", "pro", "adobe", "moodboard",
   "collection", "dev", "help", "resume", "creativejobs", "premium", "assets-store", "hire-freelancers",
+  "gallery", "resources", "tags", "updates", "behance", "username", "yourusername", "yourname",
 ]);
 const DRIBBBLE_RESERVED = new Set([
   "shots", "search", "jobs", "designers", "signup", "session", "tags", "learn", "pro", "hiring",
   "stories", "about", "terms", "privacy", "colors", "places", "following", "popular", "uploads",
   "account", "resources", "freelance-jobs", "services", "for-designers", "pricing",
+  "dribbble", "signups", "skills", "instantmatch", "enterprise", "username", "yourusername", "yourname",
 ]);
 const FIGMA_FILE_KINDS = new Set(["file", "design", "proto", "board", "slides", "deck"]);
 
@@ -767,6 +776,26 @@ function classifyLink(url: string): LinkType | null {
   if (hostIn(host, SOCIAL_HOSTS)) return "social";
   if (hostIn(host, IGNORED_HOSTS)) return null;
   return "website";
+}
+
+// Any link into someone's Behance/Dribbble profile (be.net/x, behance.net/x/projects,
+// dribbble.com/x/about?ref=…) → that profile's main URL. null if it isn't one.
+const PROFILE_TABS = new Set(["info", "projects", "resume", "moodboards", "appreciated", "about", "shots", "work", "collections", "likes", "services"]);
+function platformProfileUrl(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  const host = u.hostname.toLowerCase().replace(/^www\./, "");
+  const segs = u.pathname.split("/").filter(Boolean);
+  const behance = host === "behance.net" || host === "be.net";
+  if (!behance && host !== "dribbble.com") return null;
+  const user = segs[0] || "";
+  if (!/^[\w.-]+$/.test(user) || (behance ? BEHANCE_RESERVED : DRIBBBLE_RESERVED).has(user.toLowerCase())) return null;
+  if (segs.length > 2 || (segs[1] && !PROFILE_TABS.has(segs[1].toLowerCase()))) return null;
+  return behance ? `https://www.behance.net/${user}` : `https://dribbble.com/${user}`;
 }
 
 // one key per piece of work, so the same Behance project reached via two
@@ -884,6 +913,63 @@ function looksLoginWalled(text: string): boolean {
 
 type Candidate = { url: string; type: LinkType; found_in: string };
 
+// Behance/Dribbble wrap every page in long site menus (Dribbble's is ~3,500
+// characters) that used to crowd out the person's own details. Keeps only the
+// person's part, as plain text; links leading off the platform are kept.
+function cleanProfileText(md: string, type: LinkType): string {
+  const start = type === "behance_profile" ? md.search(/!\[Image \d+: [^\]]*'s profile\]/) : md.search(/^# /m);
+  let body = start >= 0 ? md.slice(start) : md;
+  const end = type === "behance_profile"
+    ? body.search(/\[Jump to Main Content\]|^More Behance$|^## Built For Creatives/m)
+    : body.search(/^\* \* \*$|^## Featured On/m);
+  if (end > 0) body = body.slice(0, end);
+  const seen = new Set<string>();
+  return body
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]*)\]\(([^)\s]*)[^)]*\)/g, (_m, label: string, href: string) => {
+      const host = hostOf(href);
+      const internal = !host || ["behance.net", "dribbble.com", "adobe.com"].some((h) => host === h || host.endsWith(`.${h}`));
+      return internal || !label.trim() ? label : `${label} (${href})`;
+    })
+    .split("\n")
+    .map((l) => l.replace(/^[\s*]+/, "").trim())
+    .filter((l) => {
+      if (!l || /^(follow(ing)?|unfollow|message|report|save|save candidate.*|read more|get in touch|info|work|moodboards|\d+)$/i.test(l)) return false;
+      if (/(appreciations?|views) for /i.test(l) || seen.has(l)) return false;
+      seen.add(l);
+      return true;
+    })
+    .join("\n")
+    .slice(0, PROFILE_TEXT_LEN);
+}
+
+// the profile picture — never the platform's grey placeholder
+function profilePhotoFrom(md: string, type: LinkType, displayName: string): string | null {
+  for (const m of md.matchAll(/!\[Image \d+(?:: ([^\]]*))?\]\(([^)\s]+)/g)) {
+    const alt = (m[1] || "").trim();
+    const url = m[2];
+    if (type === "behance_profile") {
+      if (/'s profile$/.test(alt)) return /\/image\/default\/|\/img\/profile\//i.test(url) ? null : url;
+    } else if (/cdn\.dribbble\.com\/users\/\d+\/avatars\//i.test(url) && alt && alt.toLowerCase() === displayName.toLowerCase()) {
+      return /avatar-default/i.test(url) ? null : url;
+    }
+  }
+  return null;
+}
+
+// "## Tools" sits at the very end of a Behance project, after the images and comments
+function behanceTools(md: string): string[] {
+  const section = md.match(/^## Tools\s*\n([\s\S]*?)(?=^## |$(?![\s\S]))/m)?.[1] ?? "";
+  return Array.from(section.matchAll(/\[([^\]]+)\]\([^)]*[?&]tools=/g)).map((m) => m[1].trim()).slice(0, 20);
+}
+
+// does the profile look like this person's? null = we don't know their name
+function sameName(nameTokens: string[], shown: string): boolean | null {
+  if (!nameTokens.length) return null;
+  const hay = shown.toLowerCase().replace(/[^\p{L}]/gu, "");
+  return nameTokens.some((t) => hay.includes(t));
+}
+
 async function fetchProjectPage(c: Candidate, userId: string): Promise<Outlink> {
   const base: Outlink = { url: c.url, type: c.type, found_in: c.found_in, status: "failed", image_urls: [] };
   const page = await fetchRendered(c.url, 0);
@@ -891,6 +977,7 @@ async function fetchProjectPage(c: Candidate, userId: string): Promise<Outlink> 
   if (/page not found|404/i.test(page.title || "")) return { ...base, status: "not_found" };
 
   const isBehance = c.type === "behance_project";
+  const tools = isBehance ? behanceTools(page.fullText) : [];
   const work = page.images.filter(isBehance ? isBehanceWorkImage : isDribbbleImage);
   const images = await storeImages(work, userId, MAX_IMAGES_PER_OUTLINK, isBehance ? behanceSized : dribbbleSized);
   let note: string | undefined;
@@ -899,26 +986,58 @@ async function fetchProjectPage(c: Candidate, userId: string): Promise<Outlink> 
     images.push(...shot.screenshotUrls);
     note = "project images not found on the page — a page screenshot was used instead";
   }
-  return { ...base, status: "opened", title: page.title, text: page.text.slice(0, OUTLINK_TEXT_LEN), image_urls: images, note };
-}
-
-async function fetchPlatformProfile(c: Candidate, userId: string): Promise<Outlink> {
-  const base: Outlink = { url: c.url, type: c.type, found_in: c.found_in, status: "failed", image_urls: [] };
-  const page = await fetchRendered(c.url, 0);
-  if (!page.ok) return { ...base, note: page.renderedWith };
-
-  const projectType: LinkType = c.type === "behance_profile" ? "behance_project" : "dribbble_shot";
-  const projectLinks = Array.from(new Set(page.allLinks.filter((u) => classifyLink(u) === projectType)));
-  const covers = page.images.filter(c.type === "behance_profile" ? isBehanceCover : isDribbbleImage);
-  const images = await storeImages(covers, userId, 2);
   return {
     ...base,
     status: "opened",
     title: page.title,
-    text: page.text.slice(0, OUTLINK_TEXT_LEN),
+    text: `${tools.length ? `Tools used: ${tools.join(", ")}\n` : ""}${page.text}`.slice(0, OUTLINK_TEXT_LEN),
+    image_urls: images,
+    note,
+    tools,
+  };
+}
+
+async function fetchPlatformProfile(c: Candidate, userId: string, nameTokens: string[]): Promise<Outlink> {
+  const base: Outlink = { url: c.url, type: c.type, found_in: c.found_in, status: "failed", image_urls: [] };
+  const isBehance = c.type === "behance_profile";
+  // the main page has the work; bio, work history and skills live on a second tab
+  const [page, about] = await Promise.all([
+    fetchRendered(c.url, 0),
+    fetchRendered(`${c.url}${isBehance ? "/info" : "/about"}`, 0),
+  ]);
+  if (!page.ok && !about.ok) return { ...base, note: page.renderedWith };
+  if (!page.fullText && !about.fullText && isBehance) return { ...base, note: page.renderedWith };
+  if (/page not found|404|can.t find that page|oops/i.test(page.title || "")) return { ...base, status: "not_found" };
+
+  const projectType: LinkType = isBehance ? "behance_project" : "dribbble_shot";
+  const projectLinks = Array.from(new Set(page.allLinks.filter((u) => classifyLink(u) === projectType)));
+  const covers = page.images.filter(isBehance ? isBehanceCover : isDribbbleImage);
+
+  const mainMd = page.fullText || page.text;
+  const aboutMd = about.ok ? about.fullText || about.text : "";
+  const name = (isBehance ? (mainMd + aboutMd).match(/!\[Image \d+: ([^\]]*)'s profile\]/)?.[1] : null) ?? page.title ?? about.title ?? "";
+  const photoSrc = profilePhotoFrom(mainMd, c.type, name) ?? profilePhotoFrom(aboutMd, c.type, name);
+  // about tab first: it's where the bio/location/experience/skills are
+  const profileText = [aboutMd, mainMd].filter(Boolean).map((md) => cleanProfileText(md, c.type)).join("\n\n").slice(0, PROFILE_TEXT_LEN);
+
+  const [images, photoUrl] = await Promise.all([
+    storeImages(covers, userId, 2),
+    photoSrc ? storeRemoteImage(photoSrc, userId) : Promise.resolve(null),
+  ]);
+  return {
+    ...base,
+    status: "opened",
+    title: page.title ?? about.title,
+    text: profileText.slice(0, OUTLINK_TEXT_LEN),
     image_urls: images,
     project_links: projectLinks,
     note: `profile page — ${projectLinks.length} project link(s) found on it`,
+    profile: {
+      name,
+      name_match: sameName(nameTokens, `${name} ${new URL(c.url).pathname}`),
+      text: profileText,
+      photo_url: photoUrl,
+    },
   };
 }
 
@@ -1038,7 +1157,7 @@ async function fetchWebsite(c: Candidate, userId: string): Promise<Outlink> {
   };
 }
 
-function fetchOutlink(c: Candidate, userId: string): Promise<Outlink> {
+function fetchOutlink(c: Candidate, userId: string, nameTokens: string[]): Promise<Outlink> {
   const run = (() => {
     switch (c.type) {
       case "behance_project":
@@ -1046,7 +1165,7 @@ function fetchOutlink(c: Candidate, userId: string): Promise<Outlink> {
         return fetchProjectPage(c, userId);
       case "behance_profile":
       case "dribbble_profile":
-        return fetchPlatformProfile(c, userId);
+        return fetchPlatformProfile(c, userId, nameTokens);
       case "figma_file":
         return fetchFigma(c, userId);
       case "figma_community":
@@ -1065,15 +1184,21 @@ function fetchOutlink(c: Candidate, userId: string): Promise<Outlink> {
 
 async function checkOutlinks(
   sources: Array<{ from: string; urls: string[] }>,
-  opts: { excludeKeys: Set<string>; excludeHost: string | null; startedAt: number },
+  opts: { excludeKeys: Set<string>; excludeHost: string | null; startedAt: number; nameTokens: string[]; ownProfile: string | null; onPlatform: boolean },
   userId: string,
 ): Promise<Outlink[]> {
   const seen = new Set(opts.excludeKeys);
   const candidates: Candidate[] = [];
+  const profiles: Candidate[] = [];
   const social: Outlink[] = [];
 
   for (const src of sources) {
-    for (const url of src.urls) {
+    for (const rawUrl of src.urls) {
+      const profileUrl = platformProfileUrl(rawUrl);
+      // a Behance/Dribbble page links to lots of other people (commenters,
+      // "more like this") — from there only the person's own profile counts
+      if (profileUrl && src.from === "portfolio" && opts.onPlatform && (!opts.ownProfile || linkKey(profileUrl) !== linkKey(opts.ownProfile))) continue;
+      const url = profileUrl ?? rawUrl;
       const type = classifyLink(url);
       if (!type) continue;
       // a personal site's own pages are already covered by sub-page discovery
@@ -1087,20 +1212,22 @@ async function checkOutlinks(
         }
         continue;
       }
-      candidates.push({ url, type, found_in: src.from });
+      (profileUrl ? profiles : candidates).push({ url, type, found_in: src.from });
     }
   }
 
   const wave1 = candidates.slice(0, MAX_OUTLINKS);
-  const overflow: Outlink[] = candidates.slice(MAX_OUTLINKS, MAX_RECORDED_OUTLINKS).map((c) => ({
+  const overflow: Outlink[] = [...candidates.slice(MAX_OUTLINKS, MAX_RECORDED_OUTLINKS), ...profiles.slice(MAX_PLATFORM_PROFILES)].map((c) => ({
     ...c, status: "skipped", image_urls: [], note: "not opened — over the per-profile link limit",
   }));
-  const opened = await Promise.all(wave1.map((c) => fetchOutlink(c, userId)));
 
-  // a linked Behance/Dribbble profile is only thumbnails — open a few of its projects too
-  const wave2: Candidate[] = [];
-  if (Date.now() - opts.startedAt < OUTLINK_WAVE2_DEADLINE_MS) {
-    for (const r of opened) {
+  // the person's own Behance/Dribbble profiles get their own slots (they used
+  // to lose out to whatever links came first), then a few of their projects
+  const openProfiles = async (): Promise<Outlink[]> => {
+    const found = await Promise.all(profiles.slice(0, MAX_PLATFORM_PROFILES).map((c) => fetchOutlink(c, userId, opts.nameTokens)));
+    if (Date.now() - opts.startedAt >= OUTLINK_WAVE2_DEADLINE_MS) return found;
+    const wave2: Candidate[] = [];
+    for (const r of found) {
       for (const url of r.project_links ?? []) {
         if (wave2.length >= MAX_PROFILE_EXPANSION) break;
         const type = classifyLink(url);
@@ -1110,10 +1237,14 @@ async function checkOutlinks(
         wave2.push({ url, type, found_in: `${r.type} ${r.url}` });
       }
     }
-  }
-  const expanded = await Promise.all(wave2.map((c) => fetchOutlink(c, userId)));
+    return [...found, ...await Promise.all(wave2.map((c) => fetchOutlink(c, userId, opts.nameTokens)))];
+  };
 
-  return [...opened, ...expanded, ...overflow, ...social];
+  const [opened, fromProfiles] = await Promise.all([
+    Promise.all(wave1.map((c) => fetchOutlink(c, userId, opts.nameTokens))),
+    openProfiles(),
+  ]);
+  return [...fromProfiles, ...opened, ...overflow, ...social];
 }
 
 function summarizeOutlinks(list: Outlink[]): Record<string, number> {
@@ -1183,7 +1314,10 @@ serve(async (req) => {
         ...subLinks.map((url, i) => ({ url, ...subResults[i] })),
       ];
       for (const p of rendered) {
-        alreadyFetched.add(linkKey(p.url));
+        // a Behance/Dribbble profile given as the portfolio still gets its
+        // bio/location/photo read in the linked-work pass
+        if (!platformProfileUrl(p.url)) alreadyFetched.add(linkKey(p.url));
+        else portfolioLinks.push(p.url);
         portfolioLinks.push(...p.allLinks);
       }
 
@@ -1219,6 +1353,8 @@ serve(async (req) => {
         rendered.map((p) => (p.html ? Promise.resolve(p.html) : fetchPagePlain(p.url).then((r) => (r.ok ? r.html : "")))),
       );
       const contactLinks = harvestContacts(rendered.map((p) => p.fullText || p.text), htmls);
+      // icon-only Behance/Dribbble buttons show up in the page code, not the text
+      portfolioLinks.push(...contactLinks.socials.map((x) => x.url).filter((u) => platformProfileUrl(u)));
       const nameTokens = String(profile.name || "").toLowerCase().split(/\s+/).filter(Boolean);
       const photoCandidates = rendered
         .flatMap((p, i) => harvestPhotoCandidates(p.fullText, htmls[i], p.url, nameTokens))
@@ -1315,6 +1451,9 @@ serve(async (req) => {
         // on a shared platform (Behance profile) same-host links ARE the projects
         excludeHost: portfolioBase && !isMultiTenantHost(portfolioBase) ? hostOf(portfolioBase) : null,
         startedAt,
+        nameTokens: String(profile.name || "").toLowerCase().split(/[^\p{L}]+/u).filter((t) => t.length > 2),
+        ownProfile: platformProfileUrl(portfolioBase),
+        onPlatform: !!portfolioBase && isMultiTenantHost(portfolioBase),
       },
       user_id,
     );
@@ -1333,6 +1472,7 @@ serve(async (req) => {
     const keepUrls = [
       ...portfolioPages.flatMap((p) => p.screenshot_urls ?? []),
       ...outlinks.flatMap((o) => o.image_urls),
+      ...outlinks.map((o) => o.profile?.photo_url).filter((u): u is string => !!u),
     ];
     await pruneOldScreenshots(user_id, keepUrls).catch(() => {});
 

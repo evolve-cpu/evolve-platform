@@ -363,6 +363,19 @@ function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerat
               </p>
             )
           )}
+          {(src.platform_profiles || []).map((pf) => (
+            <p key={pf.url} style={{ color: pf.read && pf.name_match !== false ? MUTED : Y }}>
+              <a href={pf.url} target="_blank" rel="noreferrer" className="underline">
+                {pf.platform} profile
+              </a>
+              :{" "}
+              {!pf.read
+                ? pf.status === "opened"
+                  ? 'old scrape — use "re-scrape + extract"'
+                  : `✗ ${pf.status}${pf.note ? ` — ${pf.note}` : ""}`
+                : `✓ read${pf.photo ? " · photo found" : " · no photo there"}${pf.name_match === false ? " · ⚠ name differs — check it's the same person" : ""}`}
+            </p>
+          ))}
           {(src.resume?.note || src.portfolio?.note) && <p style={{ color: Y }}>scraper note: {[src.resume?.note, src.portfolio?.note].filter(Boolean).join(" · ")}</p>}
           <p style={{ color: "#444" }}>
             extracted {fmtDate(factsRow?.created_at)} · {factsRow?.provider}/{factsRow?.model}

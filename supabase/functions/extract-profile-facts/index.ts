@@ -66,7 +66,7 @@ type ExtractedProfile = {
     photo_candidates?: Array<{ url: string; alt: string; page: string }>;
   };
   resume?: { source_url?: string; file?: boolean; is_pdf?: boolean; text?: string; note?: string };
-  outlinks?: Array<{ url: string; type: string; found_in?: string; status: string; title?: string | null; text?: string; image_urls?: string[]; note?: string }>;
+  outlinks?: Array<{ url: string; type: string; found_in?: string; status: string; title?: string | null; text?: string; image_urls?: string[]; note?: string; tools?: string[]; profile?: { name: string; name_match: boolean | null; text: string; photo_url: string | null } }>;
   outlinks_summary?: Record<string, number>;
 };
 
@@ -113,11 +113,32 @@ function buildRawText(extracted: ExtractedProfile): string {
           `[L${i + 1}] ${o.type} — ${o.url}`,
           `Found in: ${o.found_in ?? "?"} | Status: ${o.status}${o.note ? ` (${o.note})` : ""}`,
           o.title ? `Title: ${o.title}` : "",
-          o.text ? clip(o.text, OUTLINK_TEXT_CHARS) : "",
+          o.profile ? "(full profile text is in the platform profiles section)" : o.text ? clip(o.text, OUTLINK_TEXT_CHARS) : "",
         ].filter(Boolean).join("\n"),
       );
     });
     parts.push(clip(lines.join("\n\n"), TEXT_BUDGET.outlinks));
+  }
+  // the person's own Behance/Dribbble profiles get their own section, outside
+  // the linked-work budget, so they're never cut off
+  const profiles = outlinks.filter((o) => o.status === "opened" && o.profile);
+  for (const o of profiles) {
+    parts.push(
+      [
+        `--- ${platformName(o.type)} profile: ${o.url} (source label: "${platformName(o.type)} profile") ---`,
+        `Name shown there: ${o.profile!.name || "?"}${o.profile!.name_match === false ? " — WARNING: differs from the account name; use this profile only if other evidence shows it's the same person" : ""}`,
+        clip(o.profile!.text, 5000),
+      ].join("\n"),
+    );
+  }
+  const projectTools = outlinks.filter((o) => o.tools?.length);
+  if (projectTools.length) {
+    parts.push(
+      [
+        `--- Tools credited on Behance projects (source label: "Behance project <title>") ---`,
+        ...projectTools.map((o) => `${o.title || o.url}: ${o.tools!.join(", ")}`),
+      ].join("\n"),
+    );
   }
   // contact + social links pulled from the whole page code by the scraper —
   // never clipped, since footers are exactly what text truncation cuts off
@@ -142,7 +163,7 @@ function buildRawText(extracted: ExtractedProfile): string {
       ].join("\n"),
     );
   }
-  const photos = extracted?.portfolio?.photo_candidates ?? [];
+  const photos = photoCandidates(extracted);
   if (photos.length) {
     parts.push(
       [
@@ -152,6 +173,18 @@ function buildRawText(extracted: ExtractedProfile): string {
     );
   }
   return parts.filter((p) => p.trim()).join("\n\n");
+}
+
+const platformName = (type: string) => (type.startsWith("behance") ? "Behance" : "Dribbble");
+
+// the site's best guess first, then the Behance/Dribbble profile pictures
+// (skipped when the name there doesn't match), then the site's other guesses
+function photoCandidates(extracted: ExtractedProfile): Array<{ url: string; alt: string; page: string }> {
+  const site = extracted?.portfolio?.photo_candidates ?? [];
+  const platform = (extracted?.outlinks ?? [])
+    .filter((o) => o.profile?.photo_url && o.profile.name_match !== false)
+    .map((o) => ({ url: o.profile!.photo_url!, alt: `${platformName(o.type)} profile photo of ${o.profile!.name}`, page: o.url }));
+  return [...site.slice(0, 1), ...platform, ...site.slice(1)];
 }
 
 // template leftovers like your@email.com / name@example.com are not the person's email
@@ -236,8 +269,8 @@ function collectImages(extracted: ExtractedProfile, cap: number): LabeledImage[]
     if (urls.length) groups.push(urls.map((url, j) => ({ url, label: `Linked work [L${i + 1}] ${o.title || o.url} (${o.type}) — image ${j + 1}` })));
   });
   // likely portraits first, so the photo fact is checked against the actual image
-  const out: LabeledImage[] = (extracted?.portfolio?.photo_candidates ?? [])
-    .slice(0, 2)
+  const out: LabeledImage[] = photoCandidates(extracted)
+    .slice(0, 3)
     .map((p, i) => ({ url: p.url, label: `Photo candidate ${i + 1} — ${p.url}` }));
   // then the page's own content images (name/photo/bio often live in these)
   pageImages(extracted).forEach((p, i) => {
@@ -406,7 +439,7 @@ const SYSTEM_PROMPT = `You extract FACTS about a designer from their resume and 
 Hard rules:
 1. Only report what the source actually contains. If something isn't there, set status "not_found" and leave value, source and evidence empty. An empty answer is always better than a guess.
 2. "evidence" is the EXACT words from the source (copy them, max ~200 characters) — including words you read inside an image. For something seen in an image that has no words (a face, a tool icon, a client logo), evidence is ONLY the image label, e.g. "Page image 2" — never describe the image. Never paraphrase into evidence.
-3. "source" names where you found it, using the labels in the input: "Resume", "Resume (PDF)", "Portfolio (PDF)", "Portfolio page <url>", "Linked work [L3]", or the image label. One source per fact; pick the clearest.
+3. "source" names where you found it, using the labels in the input: "Resume", "Resume (PDF)", "Portfolio (PDF)", "Portfolio page <url>", "Linked work [L3]", "Behance profile", "Dribbble profile", or the image label. One source per fact; pick the clearest.
 4. "status": stated = written explicitly; calculated = worked out from stated facts (show the working in reasoning); inferred = a reasoned read of the evidence (explain why in reasoning); not_found = absent.
 5. "reasoning": one short sentence on how you decided. For calculated values, show the arithmetic.
 6. NEVER infer age, date of birth or gender from a photo, a name, pronoun-free writing, graduation years or anything else. Report them only if the person states them outright (e.g. "DOB: 12/03/2001", "she/her" in a bio, "Age 24"). Otherwise not_found.
@@ -425,7 +458,8 @@ Hard rules:
 19. Emails/phones/links that are template placeholders (your@email.com, name@example.com, 123-456-7890, "#") are NOT the person's — ignore them.
 20. Be consistent: the same input must give the same answer. Don't skip a field because it's tedious; check every page, every image and the page-code links section before saying not_found.
 21. Never repeat yourself. Each list item appears once; if you notice you're writing the same words again, stop and move to the next field.
-22. Keep every string short: values and summaries are a few words, reasoning is one sentence. Never describe what an image looks like.`;
+22. Keep every string short: values and summaries are a few words, reasoning is one sentence. Never describe what an image looks like.
+23. Behance/Dribbble profiles and project tool credits are full sources, equal to the portfolio site. For EVERY field the resume and portfolio site don't answer — photo, location, bio, work history, education, tools, social links, articles — check them before saying not_found. If sources disagree, prefer resume, then portfolio site, then Behance/Dribbble, and mention the conflict in reasoning. Add tools from every source together. Never report the platform's own links or menus as the person's.`;
 
 const FACT = (description: string) => ({
   type: "OBJECT",
@@ -814,6 +848,9 @@ serve(async (req) => {
         }
         : null,
       linked_work: (extracted.outlinks ?? []).map((o) => ({ url: o.url, type: o.type, status: o.status })),
+      platform_profiles: (extracted.outlinks ?? [])
+        .filter((o) => /^(behance|dribbble)_profile$/.test(o.type))
+        .map((o) => ({ platform: platformName(o.type), url: o.url, status: o.status, read: !!o.profile, photo: !!o.profile?.photo_url, name_match: o.profile?.name_match ?? null, note: o.note ?? null })),
       documents_read: ok.documentsUsed,
       images_read: ok.imagesUsed,
       page_images_total: countPageImages(extracted),
