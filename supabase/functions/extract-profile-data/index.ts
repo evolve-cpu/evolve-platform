@@ -29,7 +29,14 @@ const DB_HEADERS = {
   "Content-Type": "application/json",
 };
 
-const MAX_PORTFOLIO_PAGES = 5; // base page + up to 4 discovered sub-pages
+const MAX_PORTFOLIO_PAGES = 40; // safety stop only — real portfolios are smaller, so the whole site is read
+const MAX_SHARED_SITE_PAGES = 5; // sites.google.com/…, github.com/… : same host ≠ same person
+const MAX_PAGES_WITH_SCREENSHOTS = 5; // screenshots are slow and heavy; every page's text and images are still read
+const MAX_PAGES_RAW_HTML = 8;
+const SITE_CONCURRENCY = 8;
+const SITE_START_DEADLINE_MS = 45000; // no new page is opened after this…
+const SITE_HARD_DEADLINE_MS = 60000; // …and pages still loading are given up on here
+const SHARED_PATH_HOSTS = ["sites.google.com", "drive.google.com", "docs.google.com", "github.com", "medium.com", "notion.so", "canva.com", "linkedin.com", "instagram.com", "read.cv", "linktr.ee", "issuu.com"];
 const TEXT_SNIPPET_LEN = 12000;
 const RENDER_TIMEOUT_MS = 30000; // r.jina.ai can genuinely take >20s on a cold, JS-heavy SPA
 const NON_PAGE_EXT = /\.(css|js|mjs|json|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|map|xml|txt|pdf|zip)$/i;
@@ -670,7 +677,7 @@ const OUTLINK_TEXT_LEN = 3000;
 const MAX_IMAGES_PER_OUTLINK = 3;
 const OUTLINK_TIMEOUT_MS = 50000;
 const OUTLINK_SHOT_TIMEOUT_MS = 40000;
-const OUTLINK_WAVE2_DEADLINE_MS = 70000; // skip profile expansion if the run is already this old
+const OUTLINK_WAVE2_DEADLINE_MS = 85000; // skip profile expansion if the run is already this old
 const MAX_STORED_IMAGE_BYTES = 5 * 1024 * 1024;
 const FIGMA_TOKEN = Deno.env.get("FIGMA_TOKEN") ?? "";
 
@@ -1253,6 +1260,98 @@ function summarizeOutlinks(list: Outlink[]): Record<string, number> {
   return counts;
 }
 
+/* ── Reads the whole portfolio site: follows links from the home page, then
+   from the pages those lead to (a "Work" page listing the projects), until
+   there's nothing left. The page cap and time limit only protect the edge
+   function; whatever they leave out is reported in `unread`, never dropped
+   silently. ── */
+
+type SitePage = RenderResult & { url: string };
+
+// one address per page: ignores www, trailing slash, index.html and tracking tags
+function pageKey(url: string): string {
+  const u = new URL(url);
+  const params = [...u.searchParams].filter(([k]) => !/^(utm_|ref$|fbclid|gclid|source$)/i.test(k)).map(([k, v]) => `${k}=${v}`).sort().join("&");
+  const path = u.pathname.replace(/\/index\.html?$/i, "").replace(/\/+$/, "").toLowerCase();
+  return `${u.hostname.toLowerCase().replace(/^www\./, "")}${path}?${params}`;
+}
+
+const SKIP_PAGE = /\/(privacy|privacy-policy|terms|terms-of-service|terms-and-conditions|cookies?|cookie-policy|legal|login|signin|sign-in|signup|sign-up|cart|checkout|404|tags?|category|author|feed|wp-admin|wp-login\.php|wp-json|cdn-cgi|_next|api)(\/|$)/i;
+
+// who they are first, then their work, then everything else; blog posts last
+function pageRank(url: string): number {
+  const path = new URL(url).pathname;
+  if (/\/(about|about-me|me|bio|profile|resume|cv|contact|info|experience)(\/|\.html?|$)/i.test(path)) return 0;
+  if (/(work|project|case|portfolio)/i.test(path)) return 1;
+  if (/\/(blog|blogs|posts?|articles?|news)(\/|$)/i.test(path)) return 3;
+  return 2;
+}
+
+async function readSite(home: SitePage, maxPages: number, startedAt: number): Promise<{ pages: SitePage[]; unread: string[] }> {
+  const host = hostOf(home.url);
+  const seen = new Set<string>([pageKey(home.url)]);
+  const queue: string[] = [];
+  const reading = new Set<string>();
+  const failed: string[] = [];
+  const pages: SitePage[] = [];
+  const bodies = new Set<string>();
+  let closed = false;
+
+  const body = (p: RenderResult) => p.text.split("Markdown Content:").pop()!.trim();
+  const enqueue = (urls: string[]) => {
+    for (const url of urls) {
+      if (hostOf(url) !== host) continue;
+      const u = new URL(url);
+      if (NON_PAGE_EXT.test(u.pathname) || SKIP_PAGE.test(u.pathname)) continue;
+      const key = pageKey(url);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      queue.push(url);
+    }
+    queue.sort((a, b) => pageRank(a) - pageRank(b)); // stable: page order within a rank
+  };
+
+  bodies.add(body(home));
+  enqueue(home.allLinks);
+  // links that only exist in the page code (image cards, icon buttons)
+  if (home.fullText) {
+    const raw = await fetchPagePlain(home.url);
+    if (raw.ok) enqueue(harvestFromHtml(raw.html, home.url).links);
+  }
+
+  const canStart = () => !closed && Date.now() - startedAt < SITE_START_DEADLINE_MS && 1 + pages.length + reading.size < maxPages;
+  await new Promise<void>((resolve) => {
+    const stop = setTimeout(() => { closed = true; resolve(); }, Math.max(0, SITE_HARD_DEADLINE_MS - (Date.now() - startedAt)));
+    const pump = () => {
+      if (closed) return;
+      while (queue.length && reading.size < SITE_CONCURRENCY && canStart()) {
+        const url = queue.shift()!;
+        reading.add(url);
+        fetchRendered(url, 0).catch(() => null).then((p) => {
+          if (closed) return;
+          reading.delete(url);
+          if (!p?.ok) failed.push(url);
+          else if (!/^Warning: Target URL returned error (404|410)/m.test(p.fullText) && !bodies.has(body(p))) {
+            bodies.add(body(p));
+            pages.push({ ...p, url });
+            enqueue(p.allLinks);
+          }
+          pump();
+        });
+      }
+      if (!reading.size) {
+        clearTimeout(stop);
+        closed = true;
+        resolve();
+      }
+    };
+    pump();
+  });
+
+  pages.sort((a, b) => pageRank(a.url) - pageRank(b.url));
+  return { pages: [home, ...pages], unread: [...failed, ...reading, ...queue] };
+}
+
 /* ── Main handler ────────────────────────────────────────────────────────── */
 
 serve(async (req) => {
@@ -1302,17 +1401,12 @@ serve(async (req) => {
     if (profile.portfolio_link) {
       const baseUrl = profile.portfolio_link as string;
       const singlePageOnly = isMultiTenantHost(baseUrl);
-      const base = await fetchRendered(baseUrl, singlePageOnly ? 0 : MAX_PORTFOLIO_PAGES - 1);
-
-      // fetched in parallel — sequential would multiply the worst-case wait
-      // (up to 4 pages × RENDER_TIMEOUT_MS) instead of bounding it to one
-      const subLinks = singlePageOnly ? [] : base.links.slice(0, MAX_PORTFOLIO_PAGES - 1);
-      const subResults = await Promise.all(subLinks.map((link) => fetchRendered(link, 0)));
-
-      const rendered = [
-        { url: baseUrl, ...base },
-        ...subLinks.map((url, i) => ({ url, ...subResults[i] })),
-      ];
+      const base = await fetchRendered(baseUrl, 0);
+      const home = { url: baseUrl, ...base };
+      const maxPages = hostIn(hostOf(baseUrl), SHARED_PATH_HOSTS) ? MAX_SHARED_SITE_PAGES : MAX_PORTFOLIO_PAGES;
+      const { pages: rendered, unread } = singlePageOnly
+        ? { pages: [home], unread: [] as string[] }
+        : await readSite(home, maxPages, startedAt);
       for (const p of rendered) {
         // a Behance/Dribbble profile given as the portfolio still gets its
         // bio/location/photo read in the linked-work pass
@@ -1331,12 +1425,12 @@ serve(async (req) => {
           screenshot_debug: "",
         }));
 
-      // screenshots run in parallel, one per successfully-rendered page, and
+      // screenshots run in parallel for the first few pages (home, about, work), and
       // keep running while the linked-work pass below opens outside links.
       // Behance/Dribbble/Figma block a driven browser session — those get
       // Jina's single pageshot instead.
       screenshotsDone = Promise.all(
-        rendered.map((p) => {
+        rendered.slice(0, MAX_PAGES_WITH_SCREENSHOTS).map((p) => {
           if (!p.ok) return Promise.resolve({ screenshotUrls: [], debug: "page render failed — screenshot skipped" });
           return singlePageOnly ? captureViaJina(p.url, user_id) : captureScrolledScreenshots(p.url, user_id);
         })
@@ -1346,11 +1440,11 @@ serve(async (req) => {
       }));
 
       // contact/social links + photo candidates from the whole page code — the
-      // raw HTML of every page (fetched alongside, cheap) plus the untruncated
+      // raw HTML of the main pages (fetched alongside, cheap) plus the untruncated
       // render, so footer links survive even when the kept text was cut short
       // or the link is only an icon / a bare "LINKEDIN" label
       const htmls = await Promise.all(
-        rendered.map((p) => (p.html ? Promise.resolve(p.html) : fetchPagePlain(p.url).then((r) => (r.ok ? r.html : "")))),
+        rendered.map((p, i) => (p.html || i >= MAX_PAGES_RAW_HTML ? Promise.resolve(p.html) : fetchPagePlain(p.url).then((r) => (r.ok ? r.html : "")))),
       );
       const contactLinks = harvestContacts(rendered.map((p) => p.fullText || p.text), htmls);
       // icon-only Behance/Dribbble buttons show up in the page code, not the text
@@ -1367,6 +1461,7 @@ serve(async (req) => {
         source_url: baseUrl,
         pages,
         pages_found: pages.length,
+        pages_unread: unread.slice(0, 50),
         rendered_with: base.renderedWith,
         contact_links: contactLinks,
         photo_candidates: photoCandidates,

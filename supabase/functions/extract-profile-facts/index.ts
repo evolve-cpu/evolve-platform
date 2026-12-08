@@ -50,7 +50,7 @@ const MAX_IMAGES_GEMINI = 30; // images are fetched small (see smallImageUrl); t
 const MAX_IMAGES_MISTRAL = 8;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES = 13 * 1024 * 1024; // stays under Gemini's 20 MB request once base64-encoded
-const TEXT_BUDGET = { portfolio: 16000, resume: 10000, outlinks: 10000 };
+const TEXT_BUDGET = { portfolio: 80000, resume: 10000, outlinks: 10000 };
 const OUTLINK_TEXT_CHARS = 2500;
 const MAX_PDF_BYTES = 50 * 1024 * 1024;
 
@@ -61,6 +61,7 @@ type ExtractedProfile = {
     is_pdf?: boolean;
     pages?: Array<{ text?: string; url?: string; screenshot_urls?: string[] }>;
     note?: string;
+    pages_unread?: string[]; // site pages found but not read (time limit / failed)
     // added by extract-profile-data from the full page code (older scrapes don't have these)
     contact_links?: { emails?: string[]; phones?: string[]; socials?: Array<{ platform: string; url: string }> };
     photo_candidates?: Array<{ url: string; alt: string; page: string }>;
@@ -96,14 +97,33 @@ async function dbFetchProfile(userId: string): Promise<Record<string, unknown> |
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[…truncated]` : s);
 
+// Image addresses inside page text eat the text budget (images are listed and
+// attached separately), so only the image's name is kept.
+const withoutImageUrls = (s: string) => s.replace(/!\[([^\]]*)\]\([^)]*\)/g, (_m, alt: string) => (alt ? `[${alt}]` : ""));
+
+// Shares the budget between pages: short pages are kept whole and long ones
+// split what's left, so a long home page can't push the project pages out.
+function sharePages(texts: string[], budget: number): string[] {
+  const out = [...texts];
+  const order = texts.map((_, i) => i).sort((a, b) => texts[a].length - texts[b].length);
+  let left = budget;
+  order.forEach((i, n) => {
+    const share = Math.floor(left / (order.length - n));
+    out[i] = clip(texts[i], share);
+    left -= Math.min(texts[i].length, share);
+  });
+  return out;
+}
+
 function buildRawText(extracted: ExtractedProfile): string {
-  const portfolio: string[] = [];
-  for (const p of extracted?.portfolio?.pages ?? []) if (p.text) portfolio.push(`--- Portfolio page: ${p.url} ---\n${p.text}`);
+  const pages = (extracted?.portfolio?.pages ?? []).filter((p) => p.text);
+  const pageTexts = sharePages(pages.map((p) => withoutImageUrls(p.text!)), TEXT_BUDGET.portfolio);
+  const portfolio = pages.map((p, i) => `--- Portfolio page: ${p.url} ---\n${pageTexts[i]}`);
   if (extracted?.portfolio?.note) portfolio.push(`Portfolio note: ${extracted.portfolio.note}`);
   const resume: string[] = [];
   if (extracted?.resume?.text) resume.push(`--- Resume ---\n${extracted.resume.text}`);
   if (extracted?.resume?.note) resume.push(`Resume note: ${extracted.resume.note}`);
-  const parts = [clip(portfolio.join("\n\n"), TEXT_BUDGET.portfolio), clip(resume.join("\n\n"), TEXT_BUDGET.resume)];
+  const parts = [portfolio.join("\n\n"), clip(resume.join("\n\n"), TEXT_BUDGET.resume)];
   const outlinks = extracted?.outlinks ?? [];
   if (outlinks.length) {
     const lines = [`--- Linked work: links found in the resume/portfolio, each one opened by the system ---`];
@@ -445,7 +465,7 @@ Hard rules:
 6. NEVER infer age, date of birth or gender from a photo, a name, pronoun-free writing, graduation years or anything else. Report them only if the person states them outright (e.g. "DOB: 12/03/2001", "she/her" in a bio, "Age 24"). Otherwise not_found.
 7. Books read: only books the person explicitly says they read/recommend. Articles written: only pieces the person authored (blog posts, Medium, publications) — not case studies on their own portfolio unless presented as articles.
 8. URLs: only URLs that literally appear in the source. Never construct or guess a URL.
-9. Clients: list every named organisation the person did work FOR. Mark the relationship honestly: client (paid/real external client or freelance), employer (company they worked at), academic_brief (college/course project for a brand), personal_concept (self-initiated / redesign concept / no real engagement), unclear.
+9. Clients: list every named organisation the person did work FOR. Mark the relationship honestly: client (paid/real external client or freelance), employer (company they worked at), academic_brief (college/course project for a brand), personal_concept (self-initiated / redesign concept / no real engagement), unclear. Use personal_concept only when the source shows it's self-initiated; if it doesn't say, unclear. Collect from EVERY source: go through the resume, then every portfolio page and image, then linked work, then Behance/Dribbble, and include the named projects from all of them — finding some on Behance never means you can skip the ones on the website. The same project in several places is ONE item, even if the title is worded differently ("Tracto" / "Tracto - An agriculture Brand"): take project, relationship, source and evidence from the place that describes it in the MOST DETAIL (a full case study beats a title on a profile page); if equal, prefer the portfolio site.
 10. Dates: copy them as written. Use the current date given in the input for "Present".
 11. Years in industry: count real professional work only. full_time_years = full-time roles; internship_years = internships/apprenticeships; freelance_years = freelance/contract. Overlapping periods are not double-counted. Education and college projects don't count. Show the working.
 12. Team work: "Team" if the work shows collaboration (worked with devs/PMs/designers, team projects), "Solo" if every project is individual, "Both" if mixed. Cite the evidence.
@@ -540,7 +560,7 @@ const RESPONSE_SCHEMA = {
     },
     ai_level: FACT("Your own read: Beginner, Intermediate or Experienced, with reasoning. (Compared against Evolve's rule — not used as truth.)"),
     clients: LIST(
-      "Every named organisation they did work for.",
+      "Every named organisation / brand project from ALL sources (resume, website, linked work, Behance, Dribbble); same one in several places = one item, from the most detailed place.",
       {
         name: S,
         url: { type: "STRING", description: "Only if the URL appears in the source, else empty." },
@@ -707,7 +727,34 @@ function tidyLists(facts: Record<string, unknown>): Record<string, unknown> {
       return true;
     }).slice(0, 40);
   }
+  if (Array.isArray(facts.clients)) facts.clients = mergeClients(facts.clients);
   return facts;
+}
+
+// Safety net for rule 9: the same project reported from two sources becomes one
+// item — the more detailed one, with any gaps filled from the other. Two items
+// from the same source are left alone (two projects for one client).
+type Client = { name?: string; url?: string; project?: string; relationship?: string; source?: string; evidence?: string };
+function mergeClients(list: Client[]): Client[] {
+  const key = (c: Client) => (c?.name ?? "").split(/\s*[-–—:|]\s+/)[0].toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const isPlatformPage = (c: Client) => /^(behance|dribbble) profile/i.test(c.source ?? "");
+  const detail = (c: Client) => (isPlatformPage(c) ? 0 : 1000) + (c.project ?? "").length + (c.evidence ?? "").length;
+  const out: Client[] = [];
+  for (const c of list) {
+    const i = out.findIndex((o) => key(o) && key(o) === key(c) && o.source !== c.source);
+    if (i < 0) {
+      out.push(c);
+      continue;
+    }
+    const [best, other] = detail(c) > detail(out[i]) ? [c, out[i]] : [out[i], c];
+    out[i] = {
+      ...best,
+      url: best.url || other.url,
+      project: best.project || other.project,
+      relationship: !best.relationship || best.relationship === "unclear" ? other.relationship : best.relationship,
+    };
+  }
+  return out;
 }
 
 // deno-lint-ignore no-explicit-any
@@ -841,6 +888,7 @@ serve(async (req) => {
         ? {
           url: extracted.portfolio.source_url,
           pages: (extracted.portfolio.pages ?? []).map((p) => ({ url: p.url, text_chars: p.text?.length ?? 0, screenshots: p.screenshot_urls?.length ?? 0 })),
+          pages_unread: extracted.portfolio.pages_unread ?? null,
           note: extracted.portfolio.note ?? null,
           // null = scraped before page-code link harvesting existed → re-scrape
           contact_links: extracted.portfolio.contact_links ?? null,

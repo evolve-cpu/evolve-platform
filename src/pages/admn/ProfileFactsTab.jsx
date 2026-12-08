@@ -351,6 +351,16 @@ function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerat
             {src.portfolio ? `✓ ${src.portfolio.pages?.length || 0} page(s)` : "✗"} · {src.images_read ?? 0} images{src.page_images_total != null ? ` (site has ${src.page_images_total}${src.page_images_total > (src.images_read ?? 0) ? " — rest are project visuals, skipped" : ""})` : ""} ·{" "}
             {(src.documents_read || []).join(", ") || "no PDFs"} · {(src.linked_work || []).filter((l) => l.status === "opened").length} linked works opened
           </p>
+          {src.portfolio?.pages_unread?.length > 0 && (
+            <p style={{ color: Y }}>
+              ⚠ {src.portfolio.pages_unread.length} website page(s) not read:{" "}
+              {src.portfolio.pages_unread.map((u) => (
+                <a key={u} href={u} target="_blank" rel="noreferrer" className="underline" style={{ marginRight: 8 }}>
+                  {u.replace(/^https?:\/\/[^/]+/, "")}
+                </a>
+              ))}
+            </p>
+          )}
           {src.portfolio && (
             src.portfolio.contact_links ? (
               <p style={{ color: MUTED }}>
