@@ -39,6 +39,7 @@ const LISTS = {
   education: { label: "Education", fmt: (e) => [`${e.qualification || "?"}${e.field ? `, ${e.field}` : ""}`, `${e.institution || "?"} · ${e.start || "?"} → ${e.end || "?"}`] },
   certifications: { label: "Certifications", fmt: (c) => [c.name || "?", [c.issuer, c.year].filter(Boolean).join(" · ")] },
   clients: { label: "Clients", fmt: (c) => [`${c.name || "?"} (${(c.relationship || "unclear").replace("_", " ")})`, c.project || "", c.url] },
+  projects: { label: "Projects", fmt: (p) => [`${p.name || "?"} (${(p.relationship || "unclear").replace("_", " ")})`, p.project || "", p.url] },
   testimonials: { label: "Testimonials", fmt: (t) => [`“${t.quote || ""}”`, [t.author, t.author_role].filter(Boolean).join(", ")] },
   social_links: { label: "Social links", fmt: (s) => [s.platform || "link", "", s.url] },
   books: { label: "Books they've read", fmt: (b) => [b.title || "?", b.author || ""] },
@@ -49,6 +50,7 @@ const LISTS = {
 const SECTIONS = [
   { title: "Basics", keys: [["name", "Name"], ["email", "Email"], ["photo", "Photo / avatar"], ["personal_statement", "Personal statement"], ["age", "Age"], ["dob", "Date of birth"], ["gender", "Gender"], ["location", "Location"]] },
   { title: "Work & education", keys: [["work"], ["education"], ["certifications"], ["experience", "No. of years in the industry"], ["level", "Beginner / intermediate / experienced"]] },
+  { title: "Projects", keys: [["projects"]] },
   { title: "Clients & proof", keys: [["clients"], ["testimonials"], ["team_work", "Worked in a team?"]] },
   { title: "Writing & reading", keys: [["articles"], ["books"]] },
   { title: "Field, sector & tools", keys: [["design_field", "Design field"], ["sector", "Sector"], ["tools"]] },
@@ -98,6 +100,7 @@ function buildRows(facts) {
   for (const s of SECTIONS) {
     const rows = [];
     for (const [key, labelOverride] of s.keys) {
+      if (key === "projects" && !facts?.projects) continue; // extracted before projects existed
       if (LISTS[key]) {
         const cfg = LISTS[key];
         const arr = Array.isArray(facts?.[key]) ? facts[key] : [];
@@ -143,7 +146,7 @@ function buildRows(facts) {
         rows.push({ path: key, key, label: labelOverride, value: f.value || "", source: f.source, evidence: f.evidence, reasoning: f.reasoning, status: f.status || "not_found", crop: key === "photo" ? facts?.photo_crop?.box : undefined });
       }
     }
-    sections.push({ title: s.title, rows });
+    if (rows.length) sections.push({ title: s.title, rows });
   }
   return sections;
 }

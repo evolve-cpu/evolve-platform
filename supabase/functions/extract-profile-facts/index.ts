@@ -67,7 +67,7 @@ type ExtractedProfile = {
     photo_candidates?: Array<{ url: string; alt: string; page: string }>;
   };
   resume?: { source_url?: string; file?: boolean; is_pdf?: boolean; text?: string; note?: string };
-  outlinks?: Array<{ url: string; type: string; found_in?: string; status: string; title?: string | null; text?: string; image_urls?: string[]; note?: string; tools?: string[]; profile?: { name: string; name_match: boolean | null; text: string; photo_url: string | null } }>;
+  outlinks?: Array<{ url: string; type: string; found_in?: string; status: string; title?: string | null; text?: string; image_urls?: string[]; note?: string; tools?: string[]; project_links?: string[]; profile?: { name: string; name_match: boolean | null; text: string; photo_url: string | null } }>;
   outlinks_summary?: Record<string, number>;
 };
 
@@ -151,6 +151,15 @@ function buildRawText(extracted: ExtractedProfile): string {
       ].join("\n"),
     );
   }
+  const known = knownProjects(extracted);
+  if (known.length) {
+    parts.push(
+      [
+        `--- Project checklist: projects known to exist, from their own project links. Every one must be covered in "projects". ---`,
+        ...known.map((k) => `${k.id}: ${k.title} — ${k.url} (source label: "${k.source}")`),
+      ].join("\n"),
+    );
+  }
   const projectTools = outlinks.filter((o) => o.tools?.length);
   if (projectTools.length) {
     parts.push(
@@ -193,6 +202,55 @@ function buildRawText(extracted: ExtractedProfile): string {
     );
   }
   return parts.filter((p) => p.trim()).join("\n\n");
+}
+
+// Every project we know exists, from the links themselves: all work on their
+// Behance/Dribbble profile + the website's own project pages. The AI gets it as
+// a numbered checklist, and addMissingProjects() adds whatever it left out.
+type KnownProject = { id: string; title: string; url: string; source: string };
+function knownProjects(extracted: ExtractedProfile): KnownProject[] {
+  const out: KnownProject[] = [];
+  const seen = new Set<string>();
+  const add = (rawUrl: string, source: string) => {
+    let u: URL;
+    try {
+      u = new URL(rawUrl);
+    } catch {
+      return;
+    }
+    const segs = u.pathname.split("/").filter(Boolean);
+    const work = u.pathname.match(/\/(?:gallery|shots)\/(\d+)/)?.[1];
+    const key = work ?? u.hostname + u.pathname.replace(/\/+$/, "").toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    let slug = segs[0] === "gallery" ? segs[2] ?? "" : segs[segs.length - 1] ?? "";
+    try {
+      slug = decodeURIComponent(slug);
+    } catch { /* keep as is */ }
+    const title = slug.replace(/^\d+-/, "").replace(/\.html?$/i, "").replace(/[-_]+/g, " ").trim();
+    if (title) out.push({ id: `P${out.length + 1}`, title, url: rawUrl, source });
+  };
+  for (const p of extracted?.portfolio?.pages ?? []) {
+    if (p.text && /\/(projects?|works?|case-stud(?:y|ies)|portfolio)\/[^/]+\/?$/i.test((p.url ?? "").split(/[?#]/)[0])) add(p.url!, `Portfolio page ${p.url}`);
+  }
+  for (const o of extracted?.outlinks ?? []) {
+    if (!o.profile || o.profile.name_match === false) continue;
+    for (const url of (o.project_links ?? []).slice(0, 30)) add(url, `${platformName(o.type)} profile`);
+  }
+  return out;
+}
+
+function addMissingProjects(list: Client[], known: KnownProject[]): Client[] {
+  const norm = (s?: string) => (s ?? "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const covered = new Set(list.flatMap((p) => (p.refs ?? "").toUpperCase().match(/P\d+/g) ?? []));
+  const missing = known.filter((k) =>
+    !covered.has(k.id) &&
+    !list.some((p) => (p.url && p.url === k.url) || norm(p.name) === norm(k.title) || norm(p.evidence) === norm(k.title))
+  );
+  return [
+    ...list.map(({ refs: _r, ...p }) => p),
+    ...missing.map((k) => ({ name: k.title, url: k.url, project: "", relationship: "unclear", source: k.source, evidence: k.title })),
+  ];
 }
 
 const platformName = (type: string) => (type.startsWith("behance") ? "Behance" : "Dribbble");
@@ -291,7 +349,7 @@ function collectImages(extracted: ExtractedProfile, cap: number): LabeledImage[]
   // likely portraits first, so the photo fact is checked against the actual image
   const out: LabeledImage[] = photoCandidates(extracted)
     .slice(0, 3)
-    .map((p, i) => ({ url: p.url, label: `Photo candidate ${i + 1} — ${p.url}` }));
+    .map((p, i) => ({ url: p.url, label: `Photo candidate ${i + 1}${/ profile photo of /.test(p.alt) ? ` (${p.alt})` : ""} — ${p.url}` }));
   // then the page's own content images (name/photo/bio often live in these)
   pageImages(extracted).forEach((p, i) => {
     if (out.length < cap && !out.some((o) => o.url === p.url)) out.push({ url: p.url, label: `Page image ${i + 1} — ${p.url}` });
@@ -465,7 +523,9 @@ Hard rules:
 6. NEVER infer age, date of birth or gender from a photo, a name, pronoun-free writing, graduation years or anything else. Report them only if the person states them outright (e.g. "DOB: 12/03/2001", "she/her" in a bio, "Age 24"). Otherwise not_found.
 7. Books read: only books the person explicitly says they read/recommend. Articles written: only pieces the person authored (blog posts, Medium, publications) — not case studies on their own portfolio unless presented as articles.
 8. URLs: only URLs that literally appear in the source. Never construct or guess a URL.
-9. Clients: list every named organisation the person did work FOR. Mark the relationship honestly: client (paid/real external client or freelance), employer (company they worked at), academic_brief (college/course project for a brand), personal_concept (self-initiated / redesign concept / no real engagement), unclear. Use personal_concept only when the source shows it's self-initiated; if it doesn't say, unclear. Collect from EVERY source: go through the resume, then every portfolio page and image, then linked work, then Behance/Dribbble, and include the named projects from all of them — finding some on Behance never means you can skip the ones on the website. The same project in several places is ONE item, even if the title is worded differently ("Tracto" / "Tracto - An agriculture Brand"): take project, relationship, source and evidence from the place that describes it in the MOST DETAIL (a full case study beats a title on a profile page); if equal, prefer the portfolio site.
+9. Projects vs clients. PROJECTS = every piece of design work the person made, whether or not a company is involved: apps, websites, dashboards, logos, posters, UI studies, concepts, redesigns. CLIENTS = only real organisations they did work FOR; a concept project is never a client.
+   Projects: collect from EVERY source — resume, every portfolio page and image, linked work, Behance/Dribbble. Generic titles ("Task Management Dashboard") count. Never moodboards or work the person only appreciated/liked. The "Project checklist" section lists projects known to exist (P1, P2…): cover every one, and add any others you find (a Work page listing, a resume). In "refs" put the checklist ids the item covers ("P3" or "P3, P8"), empty if none. If a checklist page isn't a project (a listing page), leave it out only if its projects are already listed, and put its id in one of their refs. The same project in several places is ONE item, even if worded differently ("Tracto" / "Tracto - An agriculture Brand"; a UX and a UI case study of the same product), with all their ids in refs: take its details, source and evidence from the place that describes it in the MOST DETAIL (a full case study beats a title on a profile page); if equal, prefer the portfolio site.
+   relationship (both lists): client (paid/real external client or freelance), employer (company they worked at), academic_brief (college/course project), personal_concept (self-initiated / redesign — only when the source shows it), unclear (the source doesn't say).
 10. Dates: copy them as written. Use the current date given in the input for "Present".
 11. Years in industry: count real professional work only. full_time_years = full-time roles; internship_years = internships/apprenticeships; freelance_years = freelance/contract. Overlapping periods are not double-counted. Education and college projects don't count. Show the working.
 12. Team work: "Team" if the work shows collaboration (worked with devs/PMs/designers, team projects), "Solo" if every project is individual, "Both" if mixed. Cite the evidence.
@@ -473,7 +533,7 @@ Hard rules:
 14. Sector: from the clients and projects, which of B2B, B2C, D2C, B2B2C, Government / Non-profit the work serves — comma-separated, most common first. "Not clear" if you can't tell.
 15. Personal statement: their own summary/bio/about text, copied as written (trim to ~400 characters).
 16. Contact & social links: the "Contact & social links found in the portfolio's page code" section is authoritative. Report every social link listed there in social_links, and use its emails for the email fact when the resume has none. Source label "Portfolio page code"; evidence = the URL or email itself.
-17. Photo: find the person's own face/portrait in ANY attached image — a Photo candidate, a Page image (even a big banner with text around the face) or a page screenshot. Not a project mockup, a model in a project, a logo or an illustration. Set photo.value to that image's EXACT URL (the URL is in its label), status "stated", source = the image label, evidence = the image label. Then set photo_crop.box to the face + shoulders area in that image as [ymin, xmin, ymax, xmax], each 0–1000 of the image's height/width (so the face can be shown cut out of a larger image). If the image is already just the portrait, box = [0, 0, 1000, 1000]. Never put a description in photo.value. If no image shows the person, not_found and photo_crop.box = [].
+17. Photo: find the person's own face/portrait in ANY attached image — a Photo candidate, a Page image (even a big banner with text around the face) or a page screenshot. Not a project mockup, a model in a project, a logo or an illustration. A Behance/Dribbble profile photo is the person's own profile picture: if it shows a person, use it — no further proof that it's them is needed. Set photo.value to that image's EXACT URL (the URL is in its label), status "stated", source = the image label, evidence = the image label. Then set photo_crop.box to the face + shoulders area in that image as [ymin, xmin, ymax, xmax], each 0–1000 of the image's height/width (so the face can be shown cut out of a larger image). If the image is already just the portrait, box = [0, 0, 1000, 1000]. Never put a description in photo.value. If no image shows the person, not_found and photo_crop.box = [].
 18. Text INSIDE images counts as written text. Many portfolios put the name ("Hi, I'm Priya"), the bio and the experience list inside a banner image. Read every "Page image" and screenshot; facts found there are "stated", source = the image label, evidence = the words exactly as they appear in the image.
 19. Emails/phones/links that are template placeholders (your@email.com, name@example.com, 123-456-7890, "#") are NOT the person's — ignore them.
 20. Be consistent: the same input must give the same answer. Don't skip a field because it's tedious; check every page, every image and the page-code links section before saying not_found.
@@ -560,7 +620,7 @@ const RESPONSE_SCHEMA = {
     },
     ai_level: FACT("Your own read: Beginner, Intermediate or Experienced, with reasoning. (Compared against Evolve's rule — not used as truth.)"),
     clients: LIST(
-      "Every named organisation / brand project from ALL sources (resume, website, linked work, Behance, Dribbble); same one in several places = one item, from the most detailed place.",
+      "Real organisations they did work for. Concept projects go in projects, not here.",
       {
         name: S,
         url: { type: "STRING", description: "Only if the URL appears in the source, else empty." },
@@ -568,6 +628,17 @@ const RESPONSE_SCHEMA = {
         relationship: { type: "STRING", enum: ["client", "employer", "academic_brief", "personal_concept", "unclear"] },
       },
       ["name", "url", "project", "relationship"],
+    ),
+    projects: LIST(
+      "EVERY piece of design work from ALL sources (resume, website, linked work, Behance, Dribbble), covering the whole project checklist; same one in several places = one item.",
+      {
+        name: S,
+        url: { type: "STRING", description: "Only if the URL appears in the source, else empty." },
+        project: { type: "STRING", description: "What it is, max 12 words." },
+        relationship: { type: "STRING", enum: ["client", "employer", "academic_brief", "personal_concept", "unclear"] },
+        refs: { type: "STRING", description: "Checklist ids covered, e.g. 'P3, P8'. Empty if none." },
+      },
+      ["name", "url", "project", "relationship", "refs"],
     ),
     testimonials: LIST("Quotes about them from other people.", { quote: S, author: S, author_role: S }, ["quote", "author", "author_role"]),
     team_work: FACT("Team / Solo / Both, with evidence."),
@@ -584,7 +655,7 @@ const RESPONSE_SCHEMA = {
   },
   required: [
     "name", "email", "photo", "personal_statement", "age", "dob", "gender", "location", "work", "education", "certifications",
-    "experience", "ai_level", "clients", "testimonials", "team_work", "social_links", "books", "articles", "design_field", "sector", "tools",
+    "experience", "ai_level", "clients", "projects", "testimonials", "team_work", "social_links", "books", "articles", "design_field", "sector", "tools",
   ],
 };
 
@@ -713,7 +784,7 @@ function findLoop(text: string): string | null {
 
 // Drop exact duplicate list items and cap each list, so a half-loop that
 // still produced valid JSON doesn't flood the review page.
-const LIST_KEYS = ["work", "education", "certifications", "clients", "testimonials", "social_links", "books", "articles", "tools"];
+const LIST_KEYS = ["work", "education", "certifications", "clients", "projects", "testimonials", "social_links", "books", "articles", "tools"];
 function tidyLists(facts: Record<string, unknown>): Record<string, unknown> {
   for (const k of LIST_KEYS) {
     const arr = facts[k];
@@ -728,13 +799,14 @@ function tidyLists(facts: Record<string, unknown>): Record<string, unknown> {
     }).slice(0, 40);
   }
   if (Array.isArray(facts.clients)) facts.clients = mergeClients(facts.clients);
+  if (Array.isArray(facts.projects)) facts.projects = mergeClients(facts.projects);
   return facts;
 }
 
 // Safety net for rule 9: the same project reported from two sources becomes one
 // item — the more detailed one, with any gaps filled from the other. Two items
 // from the same source are left alone (two projects for one client).
-type Client = { name?: string; url?: string; project?: string; relationship?: string; source?: string; evidence?: string };
+type Client = { name?: string; url?: string; project?: string; relationship?: string; source?: string; evidence?: string; refs?: string };
 function mergeClients(list: Client[]): Client[] {
   const key = (c: Client) => (c?.name ?? "").split(/\s*[-–—:|]\s+/)[0].toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const isPlatformPage = (c: Client) => /^(behance|dribbble) profile/i.test(c.source ?? "");
@@ -750,6 +822,7 @@ function mergeClients(list: Client[]): Client[] {
     out[i] = {
       ...best,
       url: best.url || other.url,
+      ...(best.refs || other.refs ? { refs: [best.refs, other.refs].filter(Boolean).join(", ") } : {}),
       project: best.project || other.project,
       relationship: !best.relationship || best.relationship === "unclear" ? other.relationship : best.relationship,
     };
@@ -878,6 +951,27 @@ serve(async (req) => {
     if (F?.photo?.value && !images.some((im) => im.label.includes(String(F.photo.value)))) {
       F.photo = { value: "", status: "inferred", source: F.photo.source ?? "", evidence: F.photo.evidence ?? "", reasoning: `The AI pointed at an image it wasn't given: ${F.photo.value}` };
       (ok.facts as Record<string, unknown>).photo_crop = { box: [] };
+    }
+    // every known project ends up in the list, and concept work isn't a client
+    const lists = ok.facts as Record<string, unknown>;
+    const asList = (v: unknown) => (Array.isArray(v) ? v as Client[] : []);
+    const concepts = asList(lists.clients).filter((c) => c.relationship === "personal_concept");
+    lists.clients = asList(lists.clients).filter((c) => c.relationship !== "personal_concept");
+    const listed = asList(lists.projects);
+    const sameTitle = (a: Client, b: Client) => (a.name ?? "").trim().toLowerCase() === (b.name ?? "").trim().toLowerCase();
+    lists.projects = addMissingProjects(
+      [...listed, ...concepts.filter((c) => !listed.some((p) => sameTitle(p, c)))],
+      knownProjects(extracted),
+    );
+    // no photo picked, but their own Behance/Dribbble profile has a picture →
+    // use that instead of leaving it blank; the reviewer confirms it
+    if (F && !F.photo?.value) {
+      const own = (extracted.outlinks ?? []).find((o) => o.profile?.photo_url && o.profile.name_match !== false);
+      if (own) {
+        const label = `${platformName(own.type)} profile`;
+        F.photo = { value: own.profile!.photo_url!, status: "stated", source: label, evidence: label, reasoning: `Profile picture on their ${platformName(own.type)}. The AI didn't pick it itself, so check that it shows the person.` };
+        (ok.facts as Record<string, unknown>).photo_crop = { box: [0, 0, 1000, 1000] };
+      }
     }
 
     // what the AI actually got to read — shown at the top of the facts page,
