@@ -39,49 +39,7 @@ const SITE_HARD_DEADLINE_MS = 60000; // …and pages still loading are given up 
 const SHARED_PATH_HOSTS = ["sites.google.com", "drive.google.com", "docs.google.com", "github.com", "medium.com", "notion.so", "canva.com", "linkedin.com", "instagram.com", "read.cv", "linktr.ee", "issuu.com"];
 const TEXT_SNIPPET_LEN = 12000;
 const RENDER_TIMEOUT_MS = 30000; // r.jina.ai can genuinely take >20s on a cold, JS-heavy SPA
-const NON_PAGE_EXT = /\.(css|js|mjs|json|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|map|xml|txt|pdf|zip|rar|7z|mp4|mov|webm|m4v|avi|mkv|mp3|wav|ogg|m4a|psd|ai|fig|sketch|docx?|pptx?|xlsx?|key|dmg|exe|apk)$/i;
-const MAX_HTML_BYTES = 3 * 1024 * 1024; // a page's code is far smaller; anything bigger is a file, not a page
-
-// Files linked from the portfolio (case-study PDFs, decks, design files,
-// videos). They aren't web pages, so they're never read as one — but they're
-// never dropped either: PDFs are read (and handed to the AI whole), the rest
-// are listed with a link so the reviewer can open them.
-type FileKind = "pdf" | "document" | "presentation" | "spreadsheet" | "design_file" | "video" | "audio" | "archive";
-const FILE_KINDS: Array<[RegExp, FileKind]> = [
-  [/\.pdf$/i, "pdf"],
-  [/\.(docx?|rtf|odt|pages)$/i, "document"],
-  [/\.(pptx?|key|odp)$/i, "presentation"],
-  [/\.(xlsx?|csv|numbers|ods)$/i, "spreadsheet"],
-  [/\.(fig|psd|ai|sketch|xd|indd|blend|aep|prproj)$/i, "design_file"],
-  [/\.(mp4|mov|webm|m4v|avi|mkv)$/i, "video"],
-  [/\.(mp3|wav|ogg|m4a)$/i, "audio"],
-  [/\.(zip|rar|7z)$/i, "archive"],
-];
-function fileKind(url: string): FileKind | null {
-  try {
-    const path = new URL(url).pathname;
-    return FILE_KINDS.find(([re]) => re.test(path))?.[1] ?? null;
-  } catch {
-    return null;
-  }
-}
-type SiteFile = { url: string; kind: FileKind; found_on: string; resume?: boolean; status: "read" | "no_text" | "failed" | "not_readable"; text?: string; note?: string };
-const MAX_SITE_FILES = 20;
-const MAX_SITE_PDFS = 3; // case studies/decks; a resume/CV PDF is always read on top of these
-// resume.pdf, Jane_CV.pdf, a PDF linked from the /resume page…
-const isResumeFile = (f: { url: string; found_on: string }) =>
-  /(resume|résumé|curriculum|(^|[^a-z])cv([^a-z]|$))/i.test(decodeURIComponent(new URL(f.url).pathname.split("/").pop() || "")) ||
-  /\/(resume|cv)(\/|$)/i.test(new URL(f.found_on).pathname);
-const SITE_PDF_TEXT_LEN = 6000;
-const FILE_NOTES: Record<string, string> = {
-  document: "older Word/text format — can't be read here; open the link",
-  presentation: "Keynote/older PowerPoint format — can't be read here; open the link",
-  spreadsheet: "older spreadsheet format — can't be read here; open the link",
-  design_file: "downloaded design file (.fig/.psd/.ai…) — only opens in the design app; open the link (figma.com links ARE read)",
-  video: "video — can't be watched here; open the link",
-  audio: "audio — can't be listened to here; open the link",
-  archive: "zip/archive — can't be opened here; open the link",
-};
+const NON_PAGE_EXT = /\.(css|js|mjs|json|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|map|xml|txt|pdf|zip)$/i;
 
 // Multi-tenant platforms — one hostname shared by millions of unrelated
 // profiles. "Same domain" is meaningless as a portfolio-ownership signal
@@ -177,30 +135,8 @@ async function fetchPagePlain(url: string): Promise<{ ok: boolean; html: string;
       signal: controller.signal,
     });
     clearTimeout(t);
-    // only real web pages, read up to a limit — a linked 36 MB video read as
-    // text used to run the function out of memory and kill the whole scrape
-    const type = (res.headers.get("content-type") || "").toLowerCase();
-    if (!res.ok || !res.body || (type && !/text\/html|application\/xhtml/.test(type)) || Number(res.headers.get("content-length") || 0) > MAX_HTML_BYTES) {
-      await res.body?.cancel();
-      return { ok: false, html: "", text: "" };
-    }
-    const reader = res.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    while (size < MAX_HTML_BYTES) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      size += value.length;
-    }
-    await reader.cancel().catch(() => {});
-    const all = new Uint8Array(size);
-    let at = 0;
-    for (const c of chunks) {
-      all.set(c, at);
-      at += c.length;
-    }
-    const html = new TextDecoder().decode(all.subarray(0, MAX_HTML_BYTES));
+    if (!res.ok) return { ok: false, html: "", text: "" };
+    const html = await res.text();
     const text = html
       .replace(/<script[\s\S]*?<\/script>/gi, " ")
       .replace(/<style[\s\S]*?<\/style>/gi, " ")
@@ -474,48 +410,6 @@ async function captureViaJina(
       ? `timed out after ${timeoutMs / 1000}s`
       : (err as Error)?.message || "unknown error";
     return { screenshotUrls: [], debug: `exception: ${reason}` };
-  }
-}
-
-// Word / PowerPoint / Excel files (.docx .pptx .xlsx) are zipped XML — the
-// text and the links inside can be read without Office.
-const MAX_OFFICE_BYTES = 15 * 1024 * 1024;
-async function extractOffice(url: string): Promise<{ ok: boolean; text: string; links: string[]; note?: string }> {
-  try {
-    const res = await fetch(url);
-    if (!res.ok || Number(res.headers.get("content-length") || 0) > MAX_OFFICE_BYTES) {
-      await res.body?.cancel();
-      return { ok: false, text: "", links: [], note: res.ok ? "file is over 15 MB" : `download failed (${res.status})` };
-    }
-    const buf = new Uint8Array(await res.arrayBuffer());
-    if (buf.length > MAX_OFFICE_BYTES) return { ok: false, text: "", links: [], note: "file is over 15 MB" };
-    const { unzipSync, strFromU8 } = await import("npm:fflate@0.8.2");
-    const wanted = (name: string) => /^(word\/document|word\/(header|footer)\d*|ppt\/slides\/slide\d+|ppt\/notesSlides\/notesSlide\d+|xl\/sharedStrings)\.xml$|\.xml\.rels$/.test(name);
-    const zip = unzipSync(buf, { filter: (f) => wanted(f.name) });
-    const num = (n: string) => Number(n.match(/(\d+)\.xml$/)?.[1] ?? 0);
-    const names = Object.keys(zip).filter((n) => n.endsWith(".xml")).sort((a, b) => a.replace(/\d+\.xml$/, "").localeCompare(b.replace(/\d+\.xml$/, "")) || num(a) - num(b));
-    const decode = (x: string) => x.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
-    const parts = names.map((n) => {
-      const xml = strFromU8(zip[n]);
-      // one line per paragraph, the text runs inside joined
-      const paras = xml.split(/<\/(?:w|a):p>|<\/si>/)
-        .map((p) => decode(Array.from(p.matchAll(/<(?:w|a):t(?:\s[^>]*)?>([^<]*)<\/(?:w|a):t>|<t(?:\s[^>]*)?>([^<]*)<\/t>/g)).map((m) => m[1] ?? m[2] ?? "").join("")).trim())
-        .filter(Boolean);
-      const slide = n.match(/ppt\/slides\/slide(\d+)\.xml/)?.[1];
-      return paras.length ? `${slide ? `[Slide ${slide}]\n` : ""}${paras.join("\n")}` : "";
-    }).filter(Boolean);
-    const links = new Set<string>();
-    for (const n of Object.keys(zip).filter((x) => x.endsWith(".rels"))) {
-      for (const m of strFromU8(zip[n]).matchAll(/<Relationship\b[^>]*>/g)) {
-        const target = m[0].match(/Target="(https?:\/\/[^"]+)"/)?.[1];
-        if (target && /TargetMode="External"/.test(m[0])) links.add(decode(target));
-      }
-    }
-    const text = parts.join("\n\n").trim();
-    for (const u of urlsInText(text)) links.add(u);
-    return { ok: true, text: text.slice(0, TEXT_SNIPPET_LEN), links: [...links] };
-  } catch (err) {
-    return { ok: false, text: "", links: [], note: `couldn't be read (${(err as Error).message?.slice(0, 80) || "unknown error"})` };
   }
 }
 
@@ -1393,7 +1287,7 @@ function pageRank(url: string): number {
   return 2;
 }
 
-async function readSite(home: SitePage, maxPages: number, startedAt: number): Promise<{ pages: SitePage[]; unread: string[]; files: Array<{ url: string; kind: FileKind; found_on: string }> }> {
+async function readSite(home: SitePage, maxPages: number, startedAt: number): Promise<{ pages: SitePage[]; unread: string[] }> {
   const host = hostOf(home.url);
   const seen = new Set<string>([pageKey(home.url)]);
   const queue: string[] = [];
@@ -1401,18 +1295,11 @@ async function readSite(home: SitePage, maxPages: number, startedAt: number): Pr
   const failed: string[] = [];
   const pages: SitePage[] = [];
   const bodies = new Set<string>();
-  const files = new Map<string, { url: string; kind: FileKind; found_on: string }>();
   let closed = false;
 
   const body = (p: RenderResult) => p.text.split("Markdown Content:").pop()!.trim();
-  const enqueue = (urls: string[], foundOn: string) => {
+  const enqueue = (urls: string[]) => {
     for (const url of urls) {
-      const kind = fileKind(url);
-      if (kind) {
-        const key = url.split(/[?#]/)[0];
-        if (!files.has(key) && files.size < MAX_SITE_FILES) files.set(key, { url, kind, found_on: foundOn });
-        continue;
-      }
       if (hostOf(url) !== host) continue;
       const u = new URL(url);
       if (NON_PAGE_EXT.test(u.pathname) || SKIP_PAGE.test(u.pathname)) continue;
@@ -1425,11 +1312,11 @@ async function readSite(home: SitePage, maxPages: number, startedAt: number): Pr
   };
 
   bodies.add(body(home));
-  enqueue(home.allLinks, home.url);
+  enqueue(home.allLinks);
   // links that only exist in the page code (image cards, icon buttons)
   if (home.fullText) {
     const raw = await fetchPagePlain(home.url);
-    if (raw.ok) enqueue(harvestFromHtml(raw.html, home.url).links, home.url);
+    if (raw.ok) enqueue(harvestFromHtml(raw.html, home.url).links);
   }
 
   const canStart = () => !closed && Date.now() - startedAt < SITE_START_DEADLINE_MS && 1 + pages.length + reading.size < maxPages;
@@ -1447,7 +1334,7 @@ async function readSite(home: SitePage, maxPages: number, startedAt: number): Pr
           else if (!/^Warning: Target URL returned error (404|410)/m.test(p.fullText) && !bodies.has(body(p))) {
             bodies.add(body(p));
             pages.push({ ...p, url });
-            enqueue(p.allLinks, url);
+            enqueue(p.allLinks);
           }
           pump();
         });
@@ -1462,7 +1349,7 @@ async function readSite(home: SitePage, maxPages: number, startedAt: number): Pr
   });
 
   pages.sort((a, b) => pageRank(a.url) - pageRank(b.url));
-  return { pages: [home, ...pages], unread: [...failed, ...reading, ...queue], files: [...files.values()] };
+  return { pages: [home, ...pages], unread: [...failed, ...reading, ...queue] };
 }
 
 /* ── Main handler ────────────────────────────────────────────────────────── */
@@ -1517,31 +1404,9 @@ serve(async (req) => {
       const base = await fetchRendered(baseUrl, 0);
       const home = { url: baseUrl, ...base };
       const maxPages = hostIn(hostOf(baseUrl), SHARED_PATH_HOSTS) ? MAX_SHARED_SITE_PAGES : MAX_PORTFOLIO_PAGES;
-      const { pages: rendered, unread, files: foundFiles } = singlePageOnly
-        ? { pages: [home], unread: [] as string[], files: [] }
+      const { pages: rendered, unread } = singlePageOnly
+        ? { pages: [home], unread: [] as string[] }
         : await readSite(home, maxPages, startedAt);
-      // PDFs linked on the site (case studies, resume) are read like an uploaded
-      // one — text + the links inside; the AI also gets the PDF itself
-      let pdfsLeft = MAX_SITE_PDFS;
-      // resumes first, and never counted against the limit
-      foundFiles.sort((a, b) => Number(isResumeFile(b)) - Number(isResumeFile(a)));
-      const siteFilesTask: Promise<SiteFile[]> = Promise.all(foundFiles.map(async (f): Promise<SiteFile & { resume?: boolean }> => {
-        const resume = isResumeFile(f);
-        if (/\.(docx|pptx|xlsx)$/i.test(new URL(f.url).pathname)) {
-          const doc = await withTimeout(extractOffice(f.url), 25000, () => ({ ok: false, text: "", links: [] as string[], note: "timed out" }));
-          portfolioLinks.push(...doc.links);
-          if (!doc.ok) return { ...f, status: "failed", note: doc.note };
-          return doc.text ? { ...f, status: "read", text: doc.text.slice(0, SITE_PDF_TEXT_LEN) } : { ...f, status: "no_text", note: "no text inside (only images)" };
-        }
-        if (f.kind !== "pdf") return { ...f, status: "not_readable", note: FILE_NOTES[f.kind] };
-        if (!resume && pdfsLeft-- <= 0) return { ...f, status: "not_readable", note: "PDF not read — over the per-portfolio limit; open the link" };
-        const pdf = await withTimeout(extractPdf(f.url), 25000, () => ({ ok: false, text: "", links: [] as string[] }));
-        portfolioLinks.push(...pdf.links);
-        if (!pdf.ok) return { ...f, status: "failed", note: "PDF couldn't be downloaded" };
-        return pdf.text
-          ? { ...f, resume, status: "read", text: pdf.text.slice(0, resume ? TEXT_SNIPPET_LEN : SITE_PDF_TEXT_LEN) }
-          : { ...f, resume, status: "no_text", note: "no selectable text (image-based or large) — the AI reads the PDF itself" };
-      }));
       for (const p of rendered) {
         // a Behance/Dribbble profile given as the portfolio still gets its
         // bio/location/photo read in the linked-work pass
@@ -1597,7 +1462,6 @@ serve(async (req) => {
         pages,
         pages_found: pages.length,
         pages_unread: unread.slice(0, 50),
-        files: await siteFilesTask,
         rendered_with: base.renderedWith,
         contact_links: contactLinks,
         photo_candidates: photoCandidates,

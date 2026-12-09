@@ -185,7 +185,7 @@ async function callScrape(user_id) {
     body: JSON.stringify({ user_id })
   });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`re-scrape failed: ${json?.error || json?.message || res.status} — the facts were NOT re-extracted, so the page still shows the old scrape`);
+  if (!res.ok) throw new Error(`re-scrape failed: ${json?.error || res.status}`);
 }
 
 async function callFacts(user_id) {
@@ -354,12 +354,17 @@ function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerat
             {src.portfolio ? `✓ ${src.portfolio.pages?.length || 0} page(s)` : "✗"} · {src.images_read ?? 0} images{src.page_images_total != null ? ` (site has ${src.page_images_total}${src.page_images_total > (src.images_read ?? 0) ? " — rest are project visuals, skipped" : ""})` : ""} ·{" "}
             {(src.documents_read || []).join(", ") || "no PDFs"} · {(src.linked_work || []).filter((l) => l.status === "opened").length} linked works opened
           </p>
-          {src.portfolio?.files?.length > 0 && (
-            <p style={{ color: MUTED }}>
-              files linked on the site:{" "}
-              {src.portfolio.files.map((f) => (
-                <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="underline" style={{ marginRight: 10, color: f.status === "read" || f.status === "no_text" ? MUTED : Y }} title={f.note || ""}>
-                  {f.kind.replace("_", " ")} {decodeURIComponent(f.url.split(/[?#]/)[0].split("/").pop() || "")} {f.status === "read" || f.status === "no_text" ? "✓ read" : "· open it yourself"}
+          {/^plain fetch/i.test(src.portfolio?.rendered_with || "") && (
+            <p style={{ color: "#f87171" }}>
+              ⚠ The page reader (Jina) failed, so only the bare page text was read — no images, sub-pages, Behance/Dribbble. Reason: {src.portfolio.rendered_with.replace(/^plain fetch — headless render failed /, "")}
+            </p>
+          )}
+          {(src.linked_work || []).some((l) => l.status === "failed") && (
+            <p style={{ color: "#f87171" }}>
+              ⚠ linked works that failed:{" "}
+              {src.linked_work.filter((l) => l.status === "failed").map((l) => (
+                <a key={l.url} href={l.url} target="_blank" rel="noreferrer" className="underline" style={{ marginRight: 10 }} title={l.note || ""}>
+                  {l.type.replace("_", " ")}{l.note ? ` (${l.note.slice(0, 80)})` : ""}
                 </a>
               ))}
             </p>
