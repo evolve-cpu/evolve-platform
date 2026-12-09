@@ -185,7 +185,7 @@ async function callScrape(user_id) {
     body: JSON.stringify({ user_id })
   });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`re-scrape failed: ${json?.error || res.status}`);
+  if (!res.ok) throw new Error(`re-scrape failed: ${json?.error || json?.message || res.status} — the facts were NOT re-extracted, so the page still shows the old scrape`);
 }
 
 async function callFacts(user_id) {
@@ -354,6 +354,16 @@ function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerat
             {src.portfolio ? `✓ ${src.portfolio.pages?.length || 0} page(s)` : "✗"} · {src.images_read ?? 0} images{src.page_images_total != null ? ` (site has ${src.page_images_total}${src.page_images_total > (src.images_read ?? 0) ? " — rest are project visuals, skipped" : ""})` : ""} ·{" "}
             {(src.documents_read || []).join(", ") || "no PDFs"} · {(src.linked_work || []).filter((l) => l.status === "opened").length} linked works opened
           </p>
+          {src.portfolio?.files?.length > 0 && (
+            <p style={{ color: MUTED }}>
+              files linked on the site:{" "}
+              {src.portfolio.files.map((f) => (
+                <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="underline" style={{ marginRight: 10, color: f.status === "read" || f.status === "no_text" ? MUTED : Y }} title={f.note || ""}>
+                  {f.kind.replace("_", " ")} {decodeURIComponent(f.url.split(/[?#]/)[0].split("/").pop() || "")} {f.status === "read" || f.status === "no_text" ? "✓ read" : "· open it yourself"}
+                </a>
+              ))}
+            </p>
+          )}
           {src.portfolio?.pages_unread?.length > 0 && (
             <p style={{ color: Y }}>
               ⚠ {src.portfolio.pages_unread.length} website page(s) not read:{" "}

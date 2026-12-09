@@ -50,7 +50,7 @@ const MAX_IMAGES_GEMINI = 30; // images are fetched small (see smallImageUrl); t
 const MAX_IMAGES_MISTRAL = 8;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES = 13 * 1024 * 1024; // stays under Gemini's 20 MB request once base64-encoded
-const TEXT_BUDGET = { portfolio: 80000, resume: 10000, outlinks: 10000 };
+const TEXT_BUDGET = { portfolio: 80000, resume: 16000, outlinks: 10000 };
 const OUTLINK_TEXT_CHARS = 2500;
 const MAX_PDF_BYTES = 50 * 1024 * 1024;
 
@@ -62,6 +62,7 @@ type ExtractedProfile = {
     pages?: Array<{ text?: string; url?: string; screenshot_urls?: string[] }>;
     note?: string;
     pages_unread?: string[]; // site pages found but not read (time limit / failed)
+    files?: Array<{ url: string; kind: string; found_on: string; resume?: boolean; status: string; text?: string; note?: string }>; // PDFs, decks, videos… linked on the site
     // added by extract-profile-data from the full page code (older scrapes don't have these)
     contact_links?: { emails?: string[]; phones?: string[]; socials?: Array<{ platform: string; url: string }> };
     photo_candidates?: Array<{ url: string; alt: string; page: string }>;
@@ -123,7 +124,11 @@ function buildRawText(extracted: ExtractedProfile): string {
   const resume: string[] = [];
   if (extracted?.resume?.text) resume.push(`--- Resume ---\n${extracted.resume.text}`);
   if (extracted?.resume?.note) resume.push(`Resume note: ${extracted.resume.note}`);
-  const parts = [portfolio.join("\n\n"), clip(resume.join("\n\n"), TEXT_BUDGET.resume)];
+  for (const f of extracted?.portfolio?.files ?? []) {
+    if (f.resume && f.text) resume.push(`--- Resume (PDF on website) ${fileName(f.url)} ---\n${f.text}`);
+  }
+  // resume first — it's the main source for work, education and dates
+  const parts = [clip(resume.join("\n\n"), TEXT_BUDGET.resume), portfolio.join("\n\n")];
   const outlinks = extracted?.outlinks ?? [];
   if (outlinks.length) {
     const lines = [`--- Linked work: links found in the resume/portfolio, each one opened by the system ---`];
@@ -149,6 +154,15 @@ function buildRawText(extracted: ExtractedProfile): string {
         `Name shown there: ${o.profile!.name || "?"}${o.profile!.name_match === false ? " — WARNING: differs from the account name; use this profile only if other evidence shows it's the same person" : ""}`,
         clip(o.profile!.text, 5000),
       ].join("\n"),
+    );
+  }
+  const files = extracted?.portfolio?.files ?? [];
+  if (files.length) {
+    parts.push(
+      [
+        `--- Files linked on their website (PDFs are also attached whole as "Linked PDF <name>" — read them; source label "Linked PDF <name>" or "Linked file <name>") ---`,
+        ...files.map((f) => [`${f.resume ? "RESUME " : ""}${f.kind}: ${fileName(f.url)} — ${f.url} (on ${f.found_on})${f.note ? ` — ${f.note}` : ""}`, f.text && !f.resume ? clip(f.text, 4000) : f.resume ? "(text is in the Resume section above)" : ""].filter(Boolean).join("\n")),
+      ].join("\n\n"),
     );
   }
   const known = knownProjects(extracted);
@@ -363,12 +377,25 @@ function collectImages(extracted: ExtractedProfile, cap: number): LabeledImage[]
   return out;
 }
 
+const fileName = (url: string) => {
+  try {
+    return decodeURIComponent(new URL(url).pathname.split("/").pop() || url);
+  } catch {
+    return url;
+  }
+};
+
 function collectPdfDocs(extracted: ExtractedProfile): Array<{ label: string; url: string }> {
   const docs: Array<{ label: string; url: string }> = [];
   const isPdfFile = (x?: { source_url?: string; file?: boolean; is_pdf?: boolean }) =>
     !!x?.source_url && (x.is_pdf ?? /\.pdf(\?|$)/i.test(x.source_url)) && (x.file ?? x.source_url.includes("/storage/v1/object/"));
   if (isPdfFile(extracted?.resume)) docs.push({ label: "Resume (PDF)", url: extracted.resume!.source_url! });
   if (isPdfFile(extracted?.portfolio)) docs.push({ label: "Portfolio (PDF)", url: extracted.portfolio!.source_url! });
+  // PDFs linked on their website — read page by page by the AI, images included
+  // (a resume PDF found there always goes, on top of 3 others)
+  const sitePdfs = (extracted?.portfolio?.files ?? []).filter((f) => f.kind === "pdf" && f.status !== "failed" && f.status !== "not_readable");
+  sitePdfs.filter((f) => f.resume).forEach((f) => docs.push({ label: `Resume (PDF on website) ${fileName(f.url)}`, url: f.url }));
+  sitePdfs.filter((f) => !f.resume).slice(0, 3).forEach((f) => docs.push({ label: `Linked PDF ${fileName(f.url)}`, url: f.url }));
   return docs;
 }
 
@@ -517,7 +544,7 @@ const SYSTEM_PROMPT = `You extract FACTS about a designer from their resume and 
 Hard rules:
 1. Only report what the source actually contains. If something isn't there, set status "not_found" and leave value, source and evidence empty. An empty answer is always better than a guess.
 2. "evidence" is the EXACT words from the source (copy them, max ~200 characters) — including words you read inside an image. For something seen in an image that has no words (a face, a tool icon, a client logo), evidence is ONLY the image label, e.g. "Page image 2" — never describe the image. Never paraphrase into evidence.
-3. "source" names where you found it, using the labels in the input: "Resume", "Resume (PDF)", "Portfolio (PDF)", "Portfolio page <url>", "Linked work [L3]", "Behance profile", "Dribbble profile", or the image label. One source per fact; pick the clearest.
+3. "source" names where you found it, using the labels in the input: "Resume", "Resume (PDF)", "Portfolio (PDF)", "Portfolio page <url>", "Linked work [L3]", "Resume (PDF on website) <name>", "Linked PDF <name>", "Behance profile", "Dribbble profile", or the image label. One source per fact; pick the clearest.
 4. "status": stated = written explicitly; calculated = worked out from stated facts (show the working in reasoning); inferred = a reasoned read of the evidence (explain why in reasoning); not_found = absent.
 5. "reasoning": one short sentence on how you decided. For calculated values, show the arithmetic.
 6. NEVER infer age, date of birth or gender from a photo, a name, pronoun-free writing, graduation years or anything else. Report them only if the person states them outright (e.g. "DOB: 12/03/2001", "she/her" in a bio, "Age 24"). Otherwise not_found.
@@ -539,7 +566,7 @@ Hard rules:
 20. Be consistent: the same input must give the same answer. Don't skip a field because it's tedious; check every page, every image and the page-code links section before saying not_found.
 21. Never repeat yourself. Each list item appears once; if you notice you're writing the same words again, stop and move to the next field.
 22. Keep every string short: values and summaries are a few words, reasoning is one sentence. Never describe what an image looks like.
-23. Behance/Dribbble profiles and project tool credits are full sources, equal to the portfolio site. For EVERY field the resume and portfolio site don't answer — photo, location, bio, work history, education, tools, social links, articles — check them before saying not_found. If sources disagree, prefer resume, then portfolio site, then Behance/Dribbble, and mention the conflict in reasoning. Add tools from every source together. Never report the platform's own links or menus as the person's.`;
+23. Behance/Dribbble profiles and project tool credits are full sources, equal to the portfolio site. For EVERY field the resume and portfolio site don't answer — photo, location, bio, work history, education, tools, social links, articles — check them before saying not_found. If sources disagree, prefer resume (an uploaded one or a resume PDF on their website), then portfolio site, then Behance/Dribbble, and mention the conflict in reasoning. Add tools from every source together. Never report the platform's own links or menus as the person's.`;
 
 const FACT = (description: string) => ({
   type: "OBJECT",
@@ -653,6 +680,11 @@ const RESPONSE_SCHEMA = {
       ["name", "category"],
     ),
   },
+  propertyOrdering: [
+    "name", "email", "photo", "photo_crop", "personal_statement", "location", "age", "dob", "gender",
+    "work", "education", "certifications", "experience", "ai_level", "design_field", "sector", "tools", "team_work",
+    "clients", "testimonials", "social_links", "articles", "books", "projects",
+  ],
   required: [
     "name", "email", "photo", "personal_statement", "age", "dob", "gender", "location", "work", "education", "certifications",
     "experience", "ai_level", "clients", "projects", "testimonials", "team_work", "social_links", "books", "articles", "design_field", "sector", "tools",
@@ -685,13 +717,20 @@ function parseJsonOutput(raw: string): Record<string, unknown> | null {
 // breaks the loop) and half the images.
 async function runGemini(input: ProviderInput): Promise<ProviderResult> {
   if (!input.geminiPdfParts) input.geminiPdfParts = await Promise.all(input.pdfDocs.map(pdfToPart));
-  const first = await runGeminiOnce(input, 0.1);
+  const startedAt = Date.now();
+  let first = await runGeminiOnce(input, 0.1);
+  // busy / connection dropped mid-answer: nothing wrong with the input, so ask
+  // again with exactly the same one (while there's time left in the function)
+  for (let n = 1; n <= 2 && !first.ok && first.dropped && Date.now() - startedAt < 60000; n++) {
+    await new Promise((r) => setTimeout(r, n * 3000));
+    first = await runGeminiOnce(input, 0.1);
+  }
   if (first.ok || !("looped" in first)) return first;
   const retry = await runGeminiOnce({ ...input, images: input.images.slice(0, Math.ceil(input.images.length / 2)) }, 0.6);
   return retry.ok ? retry : { ok: false, error: `${first.error} | retry: ${retry.error}` };
 }
 
-async function runGeminiOnce(input: ProviderInput, temperature: number): Promise<ProviderResult & { looped?: boolean }> {
+async function runGeminiOnce(input: ProviderInput, temperature: number): Promise<ProviderResult & { looped?: boolean; dropped?: boolean }> {
   if (!GEMINI_API_KEY) return { ok: false, error: "GEMINI_API_KEY not set" };
   const images = input.images.slice(0, MAX_IMAGES_GEMINI);
   const pdfParts = input.geminiPdfParts ?? await Promise.all(input.pdfDocs.map(pdfToPart));
@@ -714,14 +753,15 @@ async function runGeminiOnce(input: ProviderInput, temperature: number): Promise
       body: JSON.stringify({
         system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
         contents: [{ role: "user", parts }],
-        generationConfig: { temperature, maxOutputTokens: 16000, responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
+        generationConfig: { temperature, maxOutputTokens: 24000, responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
       }),
     });
-    if (!res.ok || !res.body) return { ok: false, error: `Gemini ${res.status}: ${(await res.text()).slice(0, 300)}` };
+    if (!res.ok || !res.body) return { ok: false, dropped: [500, 502, 503, 504].includes(res.status), error: `Gemini ${res.status}: ${(await res.text()).slice(0, 300)}` };
 
     let raw = "";
     let finish = "";
     let blocked = "";
+    let streamError = "";
     let buf = "";
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let lastCheck = 0;
@@ -732,11 +772,15 @@ async function runGeminiOnce(input: ProviderInput, temperature: number): Promise
         const c = ev?.candidates?.[0];
         raw += (c?.content?.parts ?? []).map((x: { text?: string }) => x.text ?? "").join("");
         if (c?.finishReason) finish = c.finishReason;
+        if (ev?.error) streamError = `${ev.error.code ?? ""} ${ev.error.message ?? ""}`.trim();
         if (ev?.promptFeedback?.blockReason) blocked = ev.promptFeedback.blockReason;
       } catch { /* not a complete event */ }
     };
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await reader.read().catch((err) => {
+        streamError ||= (err as Error).message;
+        return { value: undefined, done: true as const };
+      });
       if (done) {
         takeLine(buf.trim()); // last event may have no trailing newline
         break;
@@ -753,6 +797,10 @@ async function runGeminiOnce(input: ProviderInput, temperature: number): Promise
           return { ok: false, looped: true, error: `Gemini got stuck repeating itself after ${raw.length} chars, repeating: "${loop.replace(/\s+/g, " ").slice(0, 140)}"` };
         }
       }
+    }
+    // a complete answer always ends with a finish reason
+    if (!finish && !blocked && !parseJsonOutput(raw)) {
+      return { ok: false, dropped: true, error: `Gemini stopped in the middle of its answer (after ${raw.length} chars)${streamError ? `: ${streamError.slice(0, 200)}` : " without giving a reason"} — temporary on Google's side, try again` };
     }
     if (!raw) return { ok: false, error: `Gemini returned no text (reason: ${finish || blocked || "unknown"})` };
     const facts = parseJsonOutput(raw);
@@ -983,6 +1031,7 @@ serve(async (req) => {
           url: extracted.portfolio.source_url,
           pages: (extracted.portfolio.pages ?? []).map((p) => ({ url: p.url, text_chars: p.text?.length ?? 0, screenshots: p.screenshot_urls?.length ?? 0 })),
           pages_unread: extracted.portfolio.pages_unread ?? null,
+          files: (extracted.portfolio.files ?? []).map((f) => ({ url: f.url, kind: f.kind, status: f.status, note: f.note ?? null })),
           note: extracted.portfolio.note ?? null,
           // null = scraped before page-code link harvesting existed → re-scrape
           contact_links: extracted.portfolio.contact_links ?? null,
