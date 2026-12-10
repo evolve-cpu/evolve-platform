@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { supabase } from "../../supabaseClient";
 import { supabaseAdmin } from "../../supabaseAdminClient";
+import { ViewModal } from "./AIProfilesTab";
 
 /* ── Profile Facts ─────────────────────────────────────────────────────────
    "Facts first" track for Evolve's profile intelligence. For a hand-picked
@@ -201,6 +202,19 @@ async function callFacts(user_id) {
   return json.row;
 }
 
+// builds the live AI profile (infographic report) from their scraped
+// resume/portfolio + the checked facts
+async function callAnalyze(user_id) {
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/analyze-profile-data`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${SUPABASE_ANON_KEY}`, apikey: SUPABASE_ANON_KEY },
+    body: JSON.stringify({ user_id })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`AI profile failed: ${[json.error, ...(json.details || [])].filter(Boolean).join(" — ") || res.status}`);
+  return json.ai_profile;
+}
+
 /* ── ✓ / ✗ control, saves immediately ── */
 function CheckCell({ row, check, onSave, onClear }) {
   const [val, setVal] = useState(check?.correct_value || "");
@@ -258,7 +272,7 @@ function CheckCell({ row, check, onSave, onClear }) {
 }
 
 /* ── one user's facts, as a documented table ── */
-function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerating, phase, error, onCheckSaved, reviewerEmail }) {
+function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerating, phase, error, onCheckSaved, reviewerEmail, onBuildAI, onViewAI }) {
   const sections = useMemo(() => buildRows(factsRow?.facts), [factsRow]);
   const byPath = useMemo(() => Object.fromEntries(checks.map((c) => [c.fact_path, c])), [checks]);
   const [err, setErr] = useState("");
@@ -314,6 +328,25 @@ function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerat
         >
           ⟳ re-scrape + extract
         </button>
+        <button
+          onClick={onBuildAI}
+          disabled={regenerating}
+          className="text-xs px-3 py-1.5 rounded-lg font-semibold disabled:opacity-40"
+          style={{ background: "#161616", border: `1px solid ${P}`, color: P }}
+          title="Builds their AI profile report from the scraped resume/portfolio/linked work + these facts (ticked, corrected and added facts count as true)"
+        >
+          ✦ {person.ai_profile_status === "done" ? "rebuild" : "build"} AI profile
+        </button>
+        {person.ai_profile_status === "done" && (
+          <button
+            onClick={onViewAI}
+            disabled={regenerating}
+            className="text-xs px-3 py-1.5 rounded-lg font-semibold disabled:opacity-40"
+            style={{ background: "#161616", border: "1px solid #333", color: "#fff" }}
+          >
+            view AI profile
+          </button>
+        )}
         {regenerating && <span className="text-xs font-bold" style={{ color: Y }}>{phase || "working…"}</span>}
         {error && !regenerating && <span className="text-xs" style={{ color: RED }}>{error}</span>}
         <span className="text-xs ml-auto" style={{ color: MUTED }}>
@@ -665,6 +698,7 @@ export default function ProfileFactsTab() {
   const [addText, setAddText] = useState("");
   const [addLog, setAddLog] = useState([]);
   const [me, setMe] = useState(null);
+  const [aiView, setAiView] = useState(null); // row for the AI profile report modal
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setMe(data?.session?.user?.email || null));
@@ -773,6 +807,52 @@ export default function ProfileFactsTab() {
     }
   }
 
+  // the AI profile report, shown in the same modal as the "ai profiles" tab
+  async function viewAI(id, aiProfile) {
+    const { data, error } = await supabaseAdmin
+      .from("profiles")
+      .select("id, name, email, portfolio_link, portfolio_file_url, resume_link, resume_file_url, social_links, ai_profile, ai_profile_updated_at")
+      .eq("id", id)
+      .single();
+    if (error || !data) {
+      setRowErr((x) => ({ ...x, [id]: `couldn't load the AI profile: ${error?.message || "not found"}` }));
+      return;
+    }
+    setAiView({
+      userId: data.id,
+      name: data.name,
+      email: data.email,
+      portfolioLink: data.portfolio_link,
+      portfolioFileUrl: data.portfolio_file_url,
+      resumeLink: data.resume_link,
+      resumeFileUrl: data.resume_file_url,
+      socialLinks: data.social_links,
+      aiProfile: aiProfile || data.ai_profile,
+      aiProfileUpdatedAt: data.ai_profile_updated_at
+    });
+  }
+
+  async function buildAI(id) {
+    setBusy((s) => new Set([...s, id]));
+    setRowErr((e) => ({ ...e, [id]: null }));
+    setPhase((ph) => ({ ...ph, [id]: "building AI profile… (about a minute)" }));
+    try {
+      const profile = await callAnalyze(id);
+      setPeople((ps) => ps.map((p) => (p.id === id ? { ...p, ai_profile_status: "done" } : p)));
+      await viewAI(id, profile);
+    } catch (e) {
+      setRowErr((x) => ({ ...x, [id]: e.message }));
+      setPeople((ps) => ps.map((p) => (p.id === id ? { ...p, ai_profile_status: "failed" } : p)));
+    } finally {
+      setPhase((ph) => ({ ...ph, [id]: null }));
+      setBusy((s) => {
+        const n = new Set(s);
+        n.delete(id);
+        return n;
+      });
+    }
+  }
+
   const pending = people.filter((p) => !latest[p.id]);
   async function extractAll(list, opts) {
     setBulk({ done: 0, total: list.length, label: opts?.rescrape ? "re-scraping + extracting" : "extracting" });
@@ -788,6 +868,7 @@ export default function ProfileFactsTab() {
   const open = people.find((p) => p.id === openId);
   if (open && latest[open.id]) {
     return (
+      <>
       <FactsDetail
         person={open}
         factsRow={latest[open.id]}
@@ -799,7 +880,11 @@ export default function ProfileFactsTab() {
         error={rowErr[open.id]}
         onCheckSaved={reloadChecks}
         reviewerEmail={me}
+        onBuildAI={() => buildAI(open.id)}
+        onViewAI={() => viewAI(open.id)}
       />
+      {aiView && <ViewModal row={aiView} onClose={() => setAiView(null)} />}
+      </>
     );
   }
 

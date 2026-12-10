@@ -37,18 +37,12 @@ const DB_HEADERS = {
   "Content-Type": "application/json",
 };
 
-const MAX_IMAGES_GEMINI = 14;
-const MAX_IMAGES_MISTRAL = 8; // Mistral's hard per-request limit
+const MAX_IMAGES_GEMINI = 30; // images are fetched small (see smallImageUrl); the byte caps below are the real limit
+const MAX_IMAGES_MISTRAL = 8;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const MAX_TOTAL_IMAGE_BYTES = 14 * 1024 * 1024; // Gemini's inline request limit is ~20MB after base64
-// separate budgets, so a long portfolio can no longer push the resume out
-const TEXT_BUDGET = { portfolio: 16000, resume: 10000, outlinks: 10000 };
+const MAX_TOTAL_IMAGE_BYTES = 13 * 1024 * 1024; // stays under Gemini's 20 MB request once base64-encoded
+const TEXT_BUDGET = { portfolio: 80000, resume: 10000, outlinks: 10000 };
 const OUTLINK_TEXT_CHARS = 2500;
-
-// Uploaded PDFs go to Gemini as documents (it reads every page visually, so
-// image-only portfolios and outlined-text resumes work). They're STREAMED
-// from storage into Gemini's Files API — never buffered/base64'd here, since
-// that blows the edge function's memory/CPU limit (WORKER_RESOURCE_LIMIT).
 const MAX_PDF_BYTES = 50 * 1024 * 1024;
 
 type ExtractedProfile = {
@@ -56,32 +50,421 @@ type ExtractedProfile = {
     source_url?: string;
     file?: boolean;
     is_pdf?: boolean;
-    pages?: Array<{
-      text?: string;
-      url?: string;
-      screenshot_urls?: string[];
-    }>;
+    pages?: Array<{ text?: string; url?: string; screenshot_urls?: string[] }>;
     note?: string;
+    pages_unread?: string[]; // site pages found but not read (time limit / failed)
+    // added by extract-profile-data from the full page code (older scrapes don't have these)
+    contact_links?: { emails?: string[]; phones?: string[]; socials?: Array<{ platform: string; url: string }> };
+    photo_candidates?: Array<{ url: string; alt: string; page: string }>;
   };
-  resume?: {
-    source_url?: string;
-    file?: boolean;
-    is_pdf?: boolean;
-    text?: string;
-    note?: string;
-  };
-  outlinks?: Array<{
-    url: string;
-    type: string;
-    found_in?: string;
-    status: string;
-    title?: string | null;
-    text?: string;
-    image_urls?: string[];
-    note?: string;
-  }>;
+  resume?: { source_url?: string; file?: boolean; is_pdf?: boolean; text?: string; note?: string };
+  outlinks?: Array<{ url: string; type: string; found_in?: string; status: string; title?: string | null; text?: string; image_urls?: string[]; note?: string; tools?: string[]; project_links?: string[]; profile?: { name: string; name_match: boolean | null; text: string; photo_url: string | null } }>;
   outlinks_summary?: Record<string, number>;
 };
+
+/* ── input: the same as extract-profile-facts, so both read everything ──── */
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[…truncated]` : s);
+
+// Image addresses inside page text eat the text budget (images are listed and
+// attached separately), so only the image's name is kept.
+const withoutImageUrls = (s: string) => s.replace(/!\[([^\]]*)\]\([^)]*\)/g, (_m, alt: string) => (alt ? `[${alt}]` : ""));
+
+// Shares the budget between pages: short pages are kept whole and long ones
+// split what's left, so a long home page can't push the project pages out.
+function sharePages(texts: string[], budget: number): string[] {
+  const out = [...texts];
+  const order = texts.map((_, i) => i).sort((a, b) => texts[a].length - texts[b].length);
+  let left = budget;
+  order.forEach((i, n) => {
+    const share = Math.floor(left / (order.length - n));
+    out[i] = clip(texts[i], share);
+    left -= Math.min(texts[i].length, share);
+  });
+  return out;
+}
+
+function buildRawText(extracted: ExtractedProfile): string {
+  const pages = (extracted?.portfolio?.pages ?? []).filter((p) => p.text);
+  const pageTexts = sharePages(pages.map((p) => withoutImageUrls(p.text!)), TEXT_BUDGET.portfolio);
+  const portfolio = pages.map((p, i) => `--- Portfolio page: ${p.url} ---\n${pageTexts[i]}`);
+  if (extracted?.portfolio?.note) portfolio.push(`Portfolio note: ${extracted.portfolio.note}`);
+  const resume: string[] = [];
+  if (extracted?.resume?.text) resume.push(`--- Resume ---\n${extracted.resume.text}`);
+  if (extracted?.resume?.note) resume.push(`Resume note: ${extracted.resume.note}`);
+  const parts = [portfolio.join("\n\n"), clip(resume.join("\n\n"), TEXT_BUDGET.resume)];
+  const outlinks = extracted?.outlinks ?? [];
+  if (outlinks.length) {
+    const lines = [`--- Linked work: links found in the resume/portfolio, each one opened by the system ---`];
+    outlinks.forEach((o, i) => {
+      lines.push(
+        [
+          `[L${i + 1}] ${o.type} — ${o.url}`,
+          `Found in: ${o.found_in ?? "?"} | Status: ${o.status}${o.note ? ` (${o.note})` : ""}`,
+          o.title ? `Title: ${o.title}` : "",
+          o.profile ? "(full profile text is in the platform profiles section)" : o.text ? clip(o.text, OUTLINK_TEXT_CHARS) : "",
+        ].filter(Boolean).join("\n"),
+      );
+    });
+    parts.push(clip(lines.join("\n\n"), TEXT_BUDGET.outlinks));
+  }
+  // the person's own Behance/Dribbble profiles get their own section, outside
+  // the linked-work budget, so they're never cut off
+  const profiles = outlinks.filter((o) => o.status === "opened" && o.profile);
+  for (const o of profiles) {
+    parts.push(
+      [
+        `--- ${platformName(o.type)} profile: ${o.url} (source label: "${platformName(o.type)} profile") ---`,
+        `Name shown there: ${o.profile!.name || "?"}${o.profile!.name_match === false ? " — WARNING: differs from the account name; use this profile only if other evidence shows it's the same person" : ""}`,
+        clip(o.profile!.text, 5000),
+      ].join("\n"),
+    );
+  }
+  const known = knownProjects(extracted);
+  if (known.length) {
+    parts.push(
+      [
+        `--- Projects known to exist, from their own project links (consider all of them for notable_works) ---`,
+        ...known.map((k) => `${k.id}: ${k.title} — ${k.url} (source label: "${k.source}")`),
+      ].join("\n"),
+    );
+  }
+  const projectTools = outlinks.filter((o) => o.tools?.length);
+  if (projectTools.length) {
+    parts.push(
+      [
+        `--- Tools credited on Behance projects (source label: "Behance project <title>") ---`,
+        ...projectTools.map((o) => `${o.title || o.url}: ${o.tools!.join(", ")}`),
+      ].join("\n"),
+    );
+  }
+  // contact + social links pulled from the whole page code by the scraper —
+  // never clipped, since footers are exactly what text truncation cuts off
+  const c = extracted?.portfolio?.contact_links;
+  if (c && (c.emails?.length || c.phones?.length || c.socials?.length)) {
+    parts.push(
+      [
+        `--- Contact & social links found in the portfolio's page code (source label: "Portfolio page code") ---`,
+        `These are the exact links behind the site's email/phone/social buttons and icons, including ones shown only as an icon or a label like "LINKEDIN".`,
+        c.emails?.filter((e) => !isPlaceholderEmail(e)).length ? `Emails: ${c.emails.filter((e) => !isPlaceholderEmail(e)).join(", ")}` : "",
+        c.phones?.length ? `Phones: ${c.phones.join(", ")}` : "",
+        ...(c.socials ?? []).map((x) => `${x.platform}: ${x.url}`),
+      ].filter(Boolean).join("\n"),
+    );
+  }
+  const pageImgs = pageImages(extracted);
+  if (pageImgs.length) {
+    parts.push(
+      [
+        `--- Images on the portfolio pages (in page order). Each is attached as an image labelled "Page image N". Many designers put their name, photo, bio and experience INSIDE images — read them. ---`,
+        ...pageImgs.map((p, i) => `Page image ${i + 1}: ${p.url} (on ${p.page})`),
+      ].join("\n"),
+    );
+  }
+  const photos = photoCandidates(extracted);
+  if (photos.length) {
+    parts.push(
+      [
+        `--- Possible photos of the person (image name/alt text suggests a portrait); the first ones are attached as images labelled "Photo candidate N" ---`,
+        ...photos.map((p, i) => `Photo candidate ${i + 1}: ${p.url} (alt: "${p.alt}", on ${p.page})`),
+      ].join("\n"),
+    );
+  }
+  return parts.filter((p) => p.trim()).join("\n\n");
+}
+
+// Every project we know exists, from the links themselves: all work on their
+// Behance/Dribbble profile + the website's own project pages. The AI gets it as
+// a numbered checklist, and addMissingProjects() adds whatever it left out.
+type KnownProject = { id: string; title: string; url: string; source: string };
+function knownProjects(extracted: ExtractedProfile): KnownProject[] {
+  const out: KnownProject[] = [];
+  const seen = new Set<string>();
+  const add = (rawUrl: string, source: string) => {
+    let u: URL;
+    try {
+      u = new URL(rawUrl);
+    } catch {
+      return;
+    }
+    const segs = u.pathname.split("/").filter(Boolean);
+    const work = u.pathname.match(/\/(?:gallery|shots)\/(\d+)/)?.[1];
+    const key = work ?? u.hostname + u.pathname.replace(/\/+$/, "").toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    let slug = segs[0] === "gallery" ? segs[2] ?? "" : segs[segs.length - 1] ?? "";
+    try {
+      slug = decodeURIComponent(slug);
+    } catch { /* keep as is */ }
+    const title = slug.replace(/^\d+-/, "").replace(/\.html?$/i, "").replace(/[-_]+/g, " ").trim();
+    if (title) out.push({ id: `P${out.length + 1}`, title, url: rawUrl, source });
+  };
+  for (const p of extracted?.portfolio?.pages ?? []) {
+    if (p.text && /\/(projects?|works?|case-stud(?:y|ies)|portfolio)\/[^/]+\/?$/i.test((p.url ?? "").split(/[?#]/)[0])) add(p.url!, `Portfolio page ${p.url}`);
+  }
+  for (const o of extracted?.outlinks ?? []) {
+    if (!o.profile || o.profile.name_match === false) continue;
+    for (const url of (o.project_links ?? []).slice(0, 30)) add(url, `${platformName(o.type)} profile`);
+  }
+  return out;
+}
+
+const platformName = (type: string) => (type.startsWith("behance") ? "Behance" : "Dribbble");
+
+// the site's best guess first, then the Behance/Dribbble profile pictures
+// (skipped when the name there doesn't match), then the site's other guesses
+function photoCandidates(extracted: ExtractedProfile): Array<{ url: string; alt: string; page: string }> {
+  const site = extracted?.portfolio?.photo_candidates ?? [];
+  const platform = (extracted?.outlinks ?? [])
+    .filter((o) => o.profile?.photo_url && o.profile.name_match !== false)
+    .map((o) => ({ url: o.profile!.photo_url!, alt: `${platformName(o.type)} profile photo of ${o.profile!.name}`, page: o.url }));
+  return [...site.slice(0, 1), ...platform, ...site.slice(1)];
+}
+
+// template leftovers like your@email.com / name@example.com are not the person's email
+function isPlaceholderEmail(e: string): boolean {
+  return /^(your|you|name|email|mail|hello|info|user|example|test|yourname|youremail|someone)@(email|example|domain|mail|yourdomain|website|company|gmail)\.(com|org|net)$/i.test(e.trim()) ||
+    /@(example|domain|yourdomain)\.(com|org|net)$/i.test(e.trim());
+}
+
+const MAX_PAGE_IMAGES = 24;
+// Ask image CDNs that support it for a ~1000px copy, so many images fit the budget.
+function smallImageUrl(u: URL): URL {
+  if (u.hostname.endsWith("framerusercontent.com")) {
+    u.searchParams.delete("width");
+    u.searchParams.delete("height");
+    u.searchParams.set("scale-down-to", "1024");
+  } else if (u.hostname.endsWith("squarespace-cdn.com")) {
+    u.searchParams.set("format", "1000w");
+  } else if (u.hostname.endsWith("cdn.myportfolio.com") || u.hostname.endsWith("mir-s3-cdn-cf.behance.net")) {
+    // already web-sized
+  } else if (u.hostname.endsWith("cloudinary.com") && u.pathname.includes("/upload/") && !/\/upload\/[^/]*w_\d+/.test(u.pathname)) {
+    u.pathname = u.pathname.replace("/upload/", "/upload/w_1000,c_limit/");
+  }
+  return u;
+}
+
+// Images that are part of the page content (from the rendered markdown).
+// Name, photo, bio and experience are often baked into images (common on
+// Framer), so the AI must see them. Picked fairly: about/home pages first,
+// then one image from every page per round, so no page is left out.
+function pageImages(extracted: ExtractedProfile): Array<{ url: string; page: string }> {
+  const seen = new Set<string>();
+  const perPage: Array<{ page: string; imgs: string[]; rank: number }> = [];
+  for (const p of extracted?.portfolio?.pages ?? []) {
+    const imgs: string[] = [];
+    for (const m of (p.text ?? "").matchAll(/!\[[^\]]*\]\(([^)\s]+)/g)) {
+      let u: URL;
+      try {
+        u = new URL(m[1], p.url);
+      } catch {
+        continue;
+      }
+      if (!/^https?:$/.test(u.protocol) || /\.(svg|gif|ico)(\?|$)/i.test(u.pathname) || /(logo|icon|favicon|sprite|arrow|badge)/i.test(u.pathname)) continue;
+      const w = Number(u.searchParams.get("width") || u.searchParams.get("w") || 0);
+      const h = Number(u.searchParams.get("height") || u.searchParams.get("h") || 0);
+      if ((w && w < 300) || (h && h < 300)) continue; // icons, tool logos, social buttons
+      const key = u.origin + u.pathname;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      imgs.push(smallImageUrl(u).href);
+    }
+    if (imgs.length) perPage.push({ page: p.url ?? "", imgs, rank: /\/(about|about-me|me|bio|profile|resume|cv|contact|info)(\/|\.html?)?(\?|#|$)/i.test(p.url ?? "") ? 0 : perPage.length === 0 ? 1 : 2 });
+  }
+  perPage.sort((a, b) => a.rank - b.rank); // about pages, then the home page, then the rest (stable)
+  const out: Array<{ url: string; page: string }> = [];
+  // about/home pages give their first 4 images up front (hero, intro, experience)
+  for (const pg of perPage.filter((x) => x.rank < 2)) for (const url of pg.imgs.splice(0, 4)) out.push({ url, page: pg.page });
+  for (let round = 0; out.length < MAX_PAGE_IMAGES && perPage.some((x) => x.imgs.length > round); round++) {
+    for (const pg of perPage) {
+      if (out.length >= MAX_PAGE_IMAGES) break;
+      if (pg.imgs[round]) out.push({ url: pg.imgs[round], page: pg.page });
+    }
+  }
+  return out.slice(0, MAX_PAGE_IMAGES);
+}
+
+// how many content images the pages had in total (to show what was left out)
+function countPageImages(extracted: ExtractedProfile): number {
+  const seen = new Set<string>();
+  for (const p of extracted?.portfolio?.pages ?? []) for (const m of (p.text ?? "").matchAll(/!\[[^\]]*\]\(([^)\s]+)/g)) seen.add(m[1]);
+  return seen.size;
+}
+
+type LabeledImage = { url: string; label: string };
+function collectImages(extracted: ExtractedProfile, cap: number): LabeledImage[] {
+  const groups: LabeledImage[][] = [];
+  for (const p of extracted?.portfolio?.pages ?? []) {
+    const urls = p.screenshot_urls ?? [];
+    if (urls.length) groups.push(urls.map((url, i) => ({ url, label: `Portfolio page ${p.url} — screenshot ${i + 1} — ${url}` })));
+  }
+  (extracted?.outlinks ?? []).forEach((o, i) => {
+    const urls = o.status === "opened" ? o.image_urls ?? [] : [];
+    if (urls.length) groups.push(urls.map((url, j) => ({ url, label: `Linked work [L${i + 1}] ${o.title || o.url} (${o.type}) — image ${j + 1}` })));
+  });
+  // likely portraits first, so the photo fact is checked against the actual image
+  const out: LabeledImage[] = photoCandidates(extracted)
+    .slice(0, 3)
+    .map((p, i) => ({ url: p.url, label: `Photo candidate ${i + 1}${/ profile photo of /.test(p.alt) ? ` (${p.alt})` : ""} — ${p.url}` }));
+  // then the page's own content images (name/photo/bio often live in these)
+  pageImages(extracted).forEach((p, i) => {
+    if (out.length < cap && !out.some((o) => o.url === p.url)) out.push({ url: p.url, label: `Page image ${i + 1} — ${p.url}` });
+  });
+  for (let round = 0; out.length < cap && groups.some((g) => g.length > round); round++) {
+    for (const g of groups) {
+      if (out.length >= cap) break;
+      if (g[round]) out.push(g[round]);
+    }
+  }
+  return out;
+}
+
+function collectPdfDocs(extracted: ExtractedProfile): Array<{ label: string; url: string }> {
+  const docs: Array<{ label: string; url: string }> = [];
+  const isPdfFile = (x?: { source_url?: string; file?: boolean; is_pdf?: boolean }) =>
+    !!x?.source_url && (x.is_pdf ?? /\.pdf(\?|$)/i.test(x.source_url)) && (x.file ?? x.source_url.includes("/storage/v1/object/"));
+  if (isPdfFile(extracted?.resume)) docs.push({ label: "Resume (PDF)", url: extracted.resume!.source_url! });
+  if (isPdfFile(extracted?.portfolio)) docs.push({ label: "Portfolio (PDF)", url: extracted.portfolio!.source_url! });
+  return docs;
+}
+
+async function pdfToPart(doc: { label: string; url: string }): Promise<unknown | null> {
+  try {
+    const src = await fetch(doc.url);
+    const size = Number(src.headers.get("content-length") || 0);
+    if (!src.ok || !src.body || !size || size > MAX_PDF_BYTES) {
+      await src.body?.cancel();
+      return null;
+    }
+    const start = await fetch(`https://generativelanguage.googleapis.com/upload/v1beta/files?key=${GEMINI_API_KEY}`, {
+      method: "POST",
+      headers: {
+        "X-Goog-Upload-Protocol": "resumable",
+        "X-Goog-Upload-Command": "start",
+        "X-Goog-Upload-Header-Content-Length": String(size),
+        "X-Goog-Upload-Header-Content-Type": "application/pdf",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ file: { display_name: doc.label } }),
+    });
+    const uploadUrl = start.headers.get("x-goog-upload-url");
+    if (!start.ok || !uploadUrl) {
+      await src.body.cancel();
+      return null;
+    }
+    const done = await fetch(uploadUrl, {
+      method: "POST",
+      headers: { "Content-Length": String(size), "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" },
+      body: src.body,
+    });
+    if (!done.ok) return null;
+    const uri = (await done.json())?.file?.uri;
+    return uri ? { fileData: { mimeType: "application/pdf", fileUri: uri } } : null;
+  } catch {
+    return null;
+  }
+}
+
+/* Images go to Gemini's Files API, streamed straight from the source URL —
+   the worker never holds them in memory or base64-encodes them (that was
+   ~3× the image bytes in RAM and caused WORKER_RESOURCE_LIMIT). Same images,
+   same order, same labels and same size limits as before, so the AI sees
+   exactly the same input. Gemini auto-deletes these files after 48 h.
+   If an upload fails, that one image falls back to the old inline way. */
+type LoadedImage = { label: string; url: string; mimeType: string; bytes: number; fileUri?: string; data?: string };
+
+function imageMime(contentType: string | null, url: string): string {
+  const ct = (contentType || "").split(";")[0].trim().toLowerCase();
+  if (ct.startsWith("image/")) return ct;
+  const ext = (url.split("?")[0].match(/\.(png|jpe?g|webp|gif|heic|heif|avif)$/i)?.[1] || "").toLowerCase();
+  return ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext ? `image/${ext}` : ct || "image/png";
+}
+
+// resumable upload; body can be a stream (no buffering) or bytes
+async function uploadToGemini(body: ReadableStream<Uint8Array> | Uint8Array, size: number, mimeType: string, name: string): Promise<string | null> {
+  const start = await fetch(`https://generativelanguage.googleapis.com/upload/v1beta/files?key=${GEMINI_API_KEY}`, {
+    method: "POST",
+    headers: {
+      "X-Goog-Upload-Protocol": "resumable",
+      "X-Goog-Upload-Command": "start",
+      "X-Goog-Upload-Header-Content-Length": String(size),
+      "X-Goog-Upload-Header-Content-Type": mimeType,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ file: { display_name: name.slice(0, 120) } }),
+  });
+  const uploadUrl = start.headers.get("x-goog-upload-url");
+  await start.body?.cancel();
+  if (!start.ok || !uploadUrl) return null;
+  const done = await fetch(uploadUrl, {
+    method: "POST",
+    headers: { "Content-Length": String(size), "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" },
+    body,
+  });
+  if (!done.ok) {
+    await done.body?.cancel();
+    return null;
+  }
+  return (await done.json())?.file?.uri ?? null;
+}
+
+async function loadOneImage(img: LabeledImage): Promise<LoadedImage | null> {
+  try {
+    const res = await fetch(img.url);
+    const declared = Number(res.headers.get("content-length") || 0);
+    if (!res.ok || !res.body || declared > MAX_IMAGE_BYTES) {
+      await res.body?.cancel(); // never pull an over-limit file into memory
+      return null;
+    }
+    const mimeType = imageMime(res.headers.get("content-type"), img.url);
+    if (declared && GEMINI_API_KEY) {
+      // size known → stream it through without buffering
+      const uri = await uploadToGemini(res.body, declared, mimeType, img.label);
+      if (uri) return { label: img.label, url: img.url, mimeType, bytes: declared, fileUri: uri };
+      // stream is used up — fetch again for the inline fallback
+      return await inlineImage(img);
+    }
+    // size unknown → read it (capped), then upload the bytes (still no base64)
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > MAX_IMAGE_BYTES) return null;
+    const uri = GEMINI_API_KEY ? await uploadToGemini(bytes, bytes.length, mimeType, img.label) : null;
+    if (uri) return { label: img.label, url: img.url, mimeType, bytes: bytes.length, fileUri: uri };
+    return { label: img.label, url: img.url, mimeType, bytes: bytes.length, data: encodeBase64(bytes) };
+  } catch {
+    return null;
+  }
+}
+
+// the old way, kept only as a per-image fallback
+async function inlineImage(img: LabeledImage): Promise<LoadedImage | null> {
+  try {
+    const res = await fetch(img.url);
+    if (!res.ok) {
+      await res.body?.cancel();
+      return null;
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > MAX_IMAGE_BYTES) return null;
+    return { label: img.label, url: img.url, mimeType: imageMime(res.headers.get("content-type"), img.url), bytes: bytes.length, data: encodeBase64(bytes) };
+  } catch {
+    return null;
+  }
+}
+
+async function loadImages(list: LabeledImage[]): Promise<LoadedImage[]> {
+  // 4 at a time, in priority order, stopping at the same byte budget as before
+  const out: LoadedImage[] = [];
+  let total = 0;
+  for (let i = 0; i < list.length && total < MAX_TOTAL_IMAGE_BYTES; i += 4) {
+    const batch = await Promise.all(list.slice(i, i + 4).map(loadOneImage));
+    for (const img of batch) {
+      if (!img || total + img.bytes > MAX_TOTAL_IMAGE_BYTES) continue;
+      total += img.bytes;
+      out.push(img);
+    }
+  }
+  return out;
+}
 
 /* ── Supabase REST helpers ───────────────────────────────────────────────── */
 
@@ -93,163 +476,91 @@ async function dbUpdate(userId: string, payload: Record<string, unknown>): Promi
   });
 }
 
-async function dbFetchExtracted(userId: string): Promise<Record<string, unknown> | null> {
-  const res = await fetch(
-    `${SUPABASE_URL}/rest/v1/profiles?id=eq.${userId}&select=extracted_profile`,
-    { headers: DB_HEADERS }
-  );
+async function dbFetchExtracted(userId: string): Promise<ExtractedProfile | null> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${userId}&select=extracted_profile`, { headers: DB_HEADERS });
   if (!res.ok) return null;
   const rows = await res.json();
   return Array.isArray(rows) && rows.length > 0 ? rows[0]?.extracted_profile ?? null : null;
 }
 
-/* ── Gather raw text + screenshots already captured by extract-profile-data ── */
+/* ── Checked facts: the newest Profile Facts run for this person + the team's
+   ✓ / ✗ / added items. Verified, corrected and added facts are ground truth for
+   the profile; unchecked ones are a strong, evidenced hint. Nothing breaks if
+   the person has no facts run yet. ── */
+type FactCheck = { fact_path: string; verdict: string; correct_value: string | null };
+// deno-lint-ignore no-explicit-any
+type FactsRun = { id: string; created_at: string; facts: Record<string, any>; checks: FactCheck[] };
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[…truncated]` : s);
-
-function buildRawText(extracted: ExtractedProfile): string {
-  const portfolio: string[] = [];
-  for (const p of extracted?.portfolio?.pages ?? []) {
-    if (p.text) portfolio.push(`--- Portfolio page: ${p.url} ---\n${p.text}`);
-  }
-  if (extracted?.portfolio?.note) portfolio.push(`Portfolio note: ${extracted.portfolio.note}`);
-
-  const resume: string[] = [];
-  if (extracted?.resume?.text) resume.push(`--- Resume ---\n${extracted.resume.text}`);
-  if (extracted?.resume?.note) resume.push(`Resume note: ${extracted.resume.note}`);
-
-  const parts = [clip(portfolio.join("\n\n"), TEXT_BUDGET.portfolio), clip(resume.join("\n\n"), TEXT_BUDGET.resume)];
-
-  const outlinks = extracted?.outlinks ?? [];
-  if (outlinks.length) {
-    const s = extracted.outlinks_summary ?? {};
-    const lines = [
-      `--- Linked work: links found in the resume/portfolio, each one opened by the system ---`,
-      `Link check: ${s.found ?? outlinks.length} found — ${s.opened ?? 0} opened, ${s.private ?? 0} private/login-walled, ${s.not_found ?? 0} dead (404), ${s.failed ?? 0} couldn't be loaded, ${s.skipped ?? 0} not opened (social profiles / over the limit).`,
-    ];
-    outlinks.forEach((o, i) => {
-      lines.push(
-        [
-          `[L${i + 1}] ${o.type} — ${o.url}`,
-          `Found in: ${o.found_in ?? "?"} | Status: ${o.status}${o.note ? ` (${o.note})` : ""}`,
-          o.title ? `Title: ${o.title}` : "",
-          o.text ? clip(o.text, OUTLINK_TEXT_CHARS) : "",
-        ].filter(Boolean).join("\n"),
-      );
-    });
-    parts.push(clip(lines.join("\n\n"), TEXT_BUDGET.outlinks));
-  }
-  return parts.filter((p) => p.trim()).join("\n\n");
-}
-
-type LabeledImage = { url: string; label: string };
-
-// Round-robin across sources, so one long page can no longer use up the
-// whole image budget and every linked project gets at least one image in.
-function collectImages(extracted: ExtractedProfile, cap: number): LabeledImage[] {
-  const groups: LabeledImage[][] = [];
-  for (const p of extracted?.portfolio?.pages ?? []) {
-    const urls = p.screenshot_urls ?? [];
-    if (urls.length) groups.push(urls.map((url, i) => ({ url, label: `Portfolio page ${p.url} — screenshot ${i + 1}` })));
-  }
-  (extracted?.outlinks ?? []).forEach((o, i) => {
-    const urls = o.status === "opened" ? o.image_urls ?? [] : [];
-    if (urls.length) {
-      groups.push(urls.map((url, j) => ({ url, label: `Linked work [L${i + 1}] ${o.title || o.url} (${o.type}) — image ${j + 1}` })));
-    }
-  });
-  const out: LabeledImage[] = [];
-  for (let round = 0; out.length < cap && groups.some((g) => g.length > round); round++) {
-    for (const g of groups) {
-      if (out.length >= cap) break;
-      if (g[round]) out.push(g[round]);
-    }
-  }
-  return out;
-}
-
-// the uploaded resume / portfolio PDFs (links are already rendered to text +
-// screenshots by extract-profile-data, so only stored files are attached)
-function collectPdfDocs(extracted: ExtractedProfile): Array<{ label: string; url: string }> {
-  const docs: Array<{ label: string; url: string }> = [];
-  const isPdfFile = (x?: { source_url?: string; file?: boolean; is_pdf?: boolean }) =>
-    !!x?.source_url && (x.is_pdf ?? /\.pdf(\?|$)/i.test(x.source_url)) && (x.file ?? x.source_url.includes("/storage/v1/object/"));
-  if (isPdfFile(extracted?.resume)) docs.push({ label: "Resume (PDF)", url: extracted.resume!.source_url! });
-  if (isPdfFile(extracted?.portfolio)) docs.push({ label: "Portfolio (PDF)", url: extracted.portfolio!.source_url! });
-  return docs;
-}
-
-// Files API resumable upload, body piped straight through from storage
-async function pdfToPart(doc: { label: string; url: string }): Promise<unknown | null> {
+async function dbFetchFacts(userId: string): Promise<FactsRun | null> {
   try {
-    const src = await fetch(doc.url);
-    const size = Number(src.headers.get("content-length") || 0);
-    if (!src.ok || !src.body || !size || size > MAX_PDF_BYTES) {
-      await src.body?.cancel();
-      return null;
-    }
-    const start = await fetch(
-      `https://generativelanguage.googleapis.com/upload/v1beta/files?key=${GEMINI_API_KEY}`,
-      {
-        method: "POST",
-        headers: {
-          "X-Goog-Upload-Protocol": "resumable",
-          "X-Goog-Upload-Command": "start",
-          "X-Goog-Upload-Header-Content-Length": String(size),
-          "X-Goog-Upload-Header-Content-Type": "application/pdf",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ file: { display_name: doc.label } }),
-      }
-    );
-    const uploadUrl = start.headers.get("x-goog-upload-url");
-    if (!start.ok || !uploadUrl) {
-      await src.body.cancel();
-      return null;
-    }
-    const done = await fetch(uploadUrl, {
-      method: "POST",
-      headers: {
-        "Content-Length": String(size),
-        "X-Goog-Upload-Offset": "0",
-        "X-Goog-Upload-Command": "upload, finalize",
-      },
-      body: src.body,
-    });
-    if (!done.ok) return null;
-    const uri = (await done.json())?.file?.uri;
-    return uri ? { fileData: { mimeType: "application/pdf", fileUri: uri } } : null;
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/profile_facts?user_id=eq.${userId}&select=id,facts,created_at&order=created_at.desc&limit=1`, { headers: DB_HEADERS });
+    const rows = r.ok ? await r.json() : [];
+    if (!Array.isArray(rows) || !rows.length) return null;
+    const c = await fetch(`${SUPABASE_URL}/rest/v1/profile_fact_checks?facts_id=eq.${rows[0].id}&select=fact_path,verdict,correct_value`, { headers: DB_HEADERS });
+    const checks = c.ok ? await c.json() : [];
+    return { ...rows[0], checks: Array.isArray(checks) ? checks : [] };
   } catch {
     return null;
   }
 }
 
-type LoadedImage = { label: string; mimeType: string; data: string; bytes: number };
+const FACT_SCALARS: Array<[string, string]> = [
+  ["name", "Name"], ["email", "Email"], ["location", "Location"], ["personal_statement", "Personal statement"],
+  ["age", "Age"], ["dob", "Date of birth"], ["gender", "Gender"], ["team_work", "Team work"],
+  ["design_field", "Design field"], ["sector", "Sector"],
+];
+// deno-lint-ignore no-explicit-any
+const FACT_LISTS: Record<string, [string, (x: any) => string]> = {
+  work: ["Work", (w) => `${w.title || "?"} — ${w.organisation || "?"} (${(w.kind || "").replace("_", " ")}), ${w.start || "?"} → ${w.end || "?"}${w.summary ? `: ${w.summary}` : ""}`],
+  education: ["Education", (e) => `${e.qualification || "?"}${e.field ? `, ${e.field}` : ""} — ${e.institution || "?"}, ${e.start || "?"} → ${e.end || "?"}`],
+  certifications: ["Certifications", (c) => [c.name, c.issuer, c.year].filter(Boolean).join(" — ")],
+  projects: ["Projects", (p) => `${p.name || "?"} (${(p.relationship || "unclear").replace("_", " ")})${p.project ? `: ${p.project}` : ""}${p.url ? ` — ${p.url}` : ""}`],
+  clients: ["Clients", (c) => `${c.name || "?"} (${(c.relationship || "unclear").replace("_", " ")})${c.project ? `: ${c.project}` : ""}`],
+  testimonials: ["Testimonials", (t) => `"${t.quote || ""}" — ${[t.author, t.author_role].filter(Boolean).join(", ")}`],
+  tools: ["Tools", (t) => `${t.name || "?"}${t.category ? ` (${t.category})` : ""}`],
+  social_links: ["Social links", (s) => `${s.platform || "link"}: ${s.url || ""}`],
+  articles: ["Articles written", (a) => [a.title, a.publication, a.url].filter(Boolean).join(" — ")],
+  books: ["Books read", (b) => [b.title, b.author].filter(Boolean).join(" — ")],
+};
 
-async function imageToInlineData(img: LabeledImage): Promise<LoadedImage | null> {
-  try {
-    const res = await fetch(img.url);
-    if (!res.ok) return null;
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.length > MAX_IMAGE_BYTES) return null;
-    const contentType = (res.headers.get("content-type") || "image/png").split(";")[0];
-    return { label: img.label, mimeType: contentType, data: encodeBase64(bytes), bytes: bytes.length };
-  } catch {
-    return null;
+function factsSection(run: FactsRun | null): string {
+  if (!run?.facts) return "";
+  const byPath = new Map(run.checks.map((c) => [c.fact_path, c]));
+  const tag = (text: string, path: string): string | null => {
+    const c = byPath.get(path);
+    if (!c) return `${text}  [extracted with evidence, not checked yet]`;
+    if (c.verdict === "correct") return `${text}  [VERIFIED by the Evolve team]`;
+    return c.correct_value ? `${c.correct_value}  [CORRECTED by the Evolve team]` : null; // marked wrong → left out
+  };
+  const F = run.facts;
+  const lines: string[] = [];
+  for (const [k, label] of FACT_SCALARS) {
+    const v = F[k];
+    if (!v || v.status === "not_found" || !v.value) {
+      const c = byPath.get(k);
+      if (c?.correct_value) lines.push(`${label}: ${c.correct_value}  [ADDED by the Evolve team]`);
+      continue;
+    }
+    const t = tag(String(v.value), k);
+    if (t) lines.push(`${label}: ${t}`);
   }
-}
-
-// keeps priority order, drops whatever would push the request over the byte budget
-async function loadImages(list: LabeledImage[]): Promise<LoadedImage[]> {
-  const loaded = await Promise.all(list.map(imageToInlineData));
-  const out: LoadedImage[] = [];
-  let total = 0;
-  for (const img of loaded) {
-    if (!img || total + img.bytes > MAX_TOTAL_IMAGE_BYTES) continue;
-    total += img.bytes;
-    out.push(img);
+  const e = F.experience;
+  if (e) {
+    const t = tag(`${e.full_time_years ?? 0} yrs full-time, ${e.internship_years ?? 0} yrs internship, ${e.freelance_years ?? 0} yrs freelance (${e.reasoning || ""})`, "experience");
+    if (t) lines.push(`Years in industry: ${t}`);
   }
-  return out;
+  for (const [k, [label, fmt]] of Object.entries(FACT_LISTS)) {
+    const items = (Array.isArray(F[k]) ? F[k] : []).map((x: unknown, i: number) => tag(fmt(x), `${k}[${i}]`)).filter(Boolean) as string[];
+    for (const c of run.checks) {
+      if (c.fact_path.startsWith(`${k}[+`) && c.correct_value) items.push(`${c.correct_value}  [ADDED by the Evolve team — the AI had missed it]`);
+    }
+    if (items.length) lines.push(`${label}:\n${items.map((x) => `  - ${x}`).join("\n")}`);
+  }
+  if (!lines.length) return "";
+  return [
+    `--- FACTS ABOUT THIS PERSON (source label: "Profile facts"), pulled from ALL their sources — resume, every portfolio page, Behance/Dribbble, linked work — each with evidence, and checked by the Evolve team. VERIFIED / CORRECTED / ADDED items are confirmed true: use them as ground truth, they override anything else. Unchecked items are reliable unless the raw content below clearly contradicts them. Use these facts for work_experience, career_timeline, location, links, notable_works, testimonials and tool_proficiency. ---`,
+    ...lines,
+  ].join("\n");
 }
 
 /* ── The rubric — same framework as the parameter spec, so each field's
@@ -675,49 +986,64 @@ function parseJsonOutput(raw: string): Record<string, unknown> | null {
   }
 }
 
+// Google's "high demand" 503s: retry once, then send the same request to these
+const GEMINI_FALLBACK_MODELS = (Deno.env.get("GEMINI_FALLBACK_MODELS") ?? "gemini-3.5-flash,gemini-2.5-flash")
+  .split(",").map((m) => m.trim()).filter((m) => m && m !== GEMINI_MODEL);
+
 async function runGemini(input: ProviderInput): Promise<ProviderResult> {
   if (!GEMINI_API_KEY) return { ok: false, error: "GEMINI_API_KEY not set" };
-  const images = input.images.slice(0, MAX_IMAGES_GEMINI);
   const pdfParts = await Promise.all(input.pdfDocs.map(pdfToPart));
-  const docs = input.pdfDocs.map((d, i) => ({ ...d, part: pdfParts[i] })).filter((d) => d.part);
+  const startedAt = Date.now();
+  const busy: string[] = [];
+  let r = await runGeminiOnce(input, pdfParts, GEMINI_MODEL);
+  if (!r.ok && r.busy) {
+    await new Promise((ok) => setTimeout(ok, 3000));
+    r = await runGeminiOnce(input, pdfParts, GEMINI_MODEL);
+  }
+  for (const model of GEMINI_FALLBACK_MODELS) {
+    if (r.ok || !r.busy || Date.now() - startedAt > 90000) break;
+    busy.push(r.error);
+    r = await runGeminiOnce(input, pdfParts, model);
+  }
+  if (!r.ok && busy.length) return { ok: false, error: `${busy.join(" | ")} | ${r.error}` };
+  return r;
+}
 
+async function runGeminiOnce(input: ProviderInput, pdfParts: Array<unknown | null>, model: string): Promise<ProviderResult & { busy?: boolean }> {
+  const images = input.images.slice(0, MAX_IMAGES_GEMINI);
+  const docs = input.pdfDocs.map((d, i) => ({ ...d, part: pdfParts[i] })).filter((d) => d.part);
   const parts: unknown[] = [
     { text: contentIntro(input.rawText) },
     ...docs.flatMap((d) => [{ text: docNote(d.label) }, d.part]),
-    ...images.flatMap((img) => [{ text: imageNote(img.label) }, { inlineData: { mimeType: img.mimeType, data: img.data } }]),
+    ...images.flatMap((img) => [
+      { text: imageNote(img.label) },
+      img.fileUri ? { fileData: { mimeType: img.mimeType, fileUri: img.fileUri } } : { inlineData: { mimeType: img.mimeType, data: img.data } },
+    ]),
     { text: FINAL_ASK },
   ];
-
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
-          contents: [{ role: "user", parts }],
-          generationConfig: {
-            temperature: 0.4,
-            maxOutputTokens: 8000,
-            responseMimeType: "application/json",
-            responseSchema: RESPONSE_SCHEMA,
-          },
-        }),
-      }
-    );
-    if (!res.ok) return { ok: false, error: `Gemini ${res.status}: ${(await res.text()).slice(0, 300)}` };
-    const data = await res.json();
-    const raw: string = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-    if (!raw) {
-      const why = data?.candidates?.[0]?.finishReason ?? data?.promptFeedback?.blockReason ?? "unknown";
-      return { ok: false, error: `Gemini returned no text (reason: ${why})` };
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_API_KEY}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents: [{ role: "user", parts }],
+        generationConfig: { temperature: 0.4, maxOutputTokens: 12000, responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
+      }),
+    });
+    if (!res.ok) {
+      const busy = [500, 502, 503, 504].includes(res.status) || (model !== GEMINI_MODEL && [404, 429].includes(res.status));
+      return { ok: false, busy, error: `Gemini (${model}) ${res.status}: ${(await res.text()).slice(0, 300)}` };
     }
+    const data = await res.json();
+    const raw: string = (data?.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? "").join("");
+    const finish = data?.candidates?.[0]?.finishReason ?? data?.promptFeedback?.blockReason ?? "unknown";
+    if (!raw) return { ok: false, error: `Gemini returned no text (reason: ${finish})` };
     const profile = parseJsonOutput(raw);
-    if (!profile) return { ok: false, error: `Gemini JSON parse failed: ${raw.slice(0, 200)}` };
-    return { ok: true, profile, model: GEMINI_MODEL, imagesUsed: images.length, documentsUsed: docs.map((d) => d.label) };
+    if (!profile) return { ok: false, error: `Gemini JSON parse failed (finish: ${finish}): …${raw.slice(-200)}` };
+    return { ok: true, profile, model, imagesUsed: images.length, documentsUsed: docs.map((d) => d.label) };
   } catch (err) {
-    return { ok: false, error: `Gemini request failed: ${(err as Error).message}` };
+    return { ok: false, busy: true, error: `Gemini (${model}) request failed: ${(err as Error).message}` };
   }
 }
 
@@ -756,7 +1082,7 @@ async function runMistral(input: ProviderInput): Promise<ProviderResult> {
     ]),
     ...images.flatMap((img) => [
       { type: "text", text: imageNote(img.label) },
-      { type: "image_url", image_url: `data:${img.mimeType};base64,${img.data}` },
+      { type: "image_url", image_url: img.data ? `data:${img.mimeType};base64,${img.data}` : img.url },
     ]),
     { type: "text", text: FINAL_ASK },
   ];
@@ -855,7 +1181,8 @@ serve(async (req) => {
       );
     }
 
-    const rawText = buildRawText(extracted);
+    const factsRun = await dbFetchFacts(user_id);
+    const rawText = [factsSection(factsRun), buildRawText(extracted)].filter((s) => s.trim()).join("\n\n");
     const pdfDocs = collectPdfDocs(extracted);
     const images = await loadImages(collectImages(extracted, MAX_IMAGES_GEMINI));
 
@@ -907,6 +1234,13 @@ serve(async (req) => {
     profile.ai_provider = usedProvider;
     profile.ai_model = success.model;
     if (providerErrors.length) profile.provider_fallback = providerErrors;
+    // what this profile was built from (shown in the admin)
+    profile.built_from = {
+      facts_run: factsRun ? { id: factsRun.id, created_at: factsRun.created_at, checked: factsRun.checks.length } : null,
+      portfolio_pages: extracted.portfolio?.pages?.length ?? 0,
+      resume: !!(extracted.resume?.text || extracted.resume?.source_url),
+      linked_works_opened: (extracted.outlinks ?? []).filter((o) => o.status === "opened").length,
+    };
 
     await dbUpdate(user_id, {
       ai_profile: profile,

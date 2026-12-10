@@ -432,7 +432,19 @@ type RenderResult = {
   html: string; // raw HTML when the plain fallback was used ("" otherwise)
 };
 
+// Jina says "too many requests" (429) or is briefly down when many pages are
+// read at once — wait and try again instead of losing the page / the
+// Behance-Dribbble profile to the bare plain-fetch fallback.
 async function fetchRendered(url: string, linkBudget: number): Promise<RenderResult> {
+  let r = await fetchRenderedOnce(url, linkBudget);
+  for (let n = 1; n <= 2 && /jina responded (429|500|502|503|504)/.test(r.renderedWith); n++) {
+    await new Promise((ok) => setTimeout(ok, n * 3000 + Math.random() * 1000));
+    r = await fetchRenderedOnce(url, linkBudget);
+  }
+  return r;
+}
+
+async function fetchRenderedOnce(url: string, linkBudget: number): Promise<RenderResult> {
   const controller = new AbortController();
   const t = setTimeout(() => controller.abort(), RENDER_TIMEOUT_MS);
   try {
@@ -1352,6 +1364,100 @@ async function readSite(home: SitePage, maxPages: number, startedAt: number): Pr
   return { pages: [home, ...pages], unread: [...failed, ...reading, ...queue] };
 }
 
+/* ── Resume linked on the portfolio ("Resume" / "CV" button → a PDF or a
+   Google Drive file). PDFs aren't crawled as pages, so without this a resume
+   that only lives on the site was never read. ── */
+
+const RESUME_WORD = /(resume|résumé|curriculum|(^|[^a-z])cv([^a-z]|$))/i;
+
+// a Drive "view" link → a direct download of the same file
+function driveDownloadUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    if (u.hostname !== "drive.google.com" && u.hostname !== "docs.google.com") return null;
+    const id = u.pathname.match(/\/(?:file\/d|document\/d)\/([\w-]{10,})/)?.[1] ?? u.searchParams.get("id");
+    if (!id) return null;
+    return u.pathname.startsWith("/document/")
+      ? `https://docs.google.com/document/d/${id}/export?format=pdf`
+      : `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`;
+  } catch {
+    return null;
+  }
+}
+
+// links whose label or file name says resume/CV, pointing at a PDF or Drive file
+function resumeLinksOnPages(pages: Array<{ url: string; fullText: string; text: string }>, htmls: string[]): string[] {
+  const out: string[] = [];
+  const consider = (href: string, label: string, pageUrl: string) => {
+    const url = absoluteUrl(href.replace(/&amp;/g, "&"), new URL(pageUrl));
+    if (!url) return;
+    let path = new URL(url).pathname;
+    try { path = decodeURIComponent(path); } catch { /* keep raw */ }
+    const isPdf = /\.pdf$/i.test(path);
+    const isDrive = !!driveDownloadUrl(url);
+    if (!isPdf && !isDrive) return;
+    const fileName = path.split("/").pop() || "";
+    if (RESUME_WORD.test(label) || RESUME_WORD.test(fileName) || RESUME_WORD.test(new URL(pageUrl).pathname)) {
+      if (!out.includes(url)) out.push(url);
+    }
+  };
+  pages.forEach((p, i) => {
+    for (const m of (p.fullText || p.text || "").matchAll(/\[([^\]]*)\]\(([^)\s]+)/g)) consider(m[2], m[1], p.url);
+    for (const m of (htmls[i] || "").matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]{0,600}?)<\/a>/gi)) {
+      consider(m[1], m[2].replace(/<[^>]+>/g, " ") + " " + (m[0].match(/aria-label\s*=\s*["']([^"']*)/i)?.[1] ?? ""), p.url);
+    }
+  });
+  return out;
+}
+
+// Downloads it, checks it really is a PDF (by its first bytes — Drive often
+// labels files "application/octet-stream"), keeps a copy in our storage (so the
+// facts step can attach the whole PDF reliably) and reads its text. If the
+// download doesn't work, Jina reads it instead (text only).
+const MAX_SITE_RESUME_BYTES = 15 * 1024 * 1024;
+async function readLinkedResume(link: string, userId: string): Promise<{ url: string; file: boolean; text: string; links: string[] } | { error: string }> {
+  const url = driveDownloadUrl(link) ?? link;
+  let why = "";
+  try {
+    const res = await fetch(url, { redirect: "follow", headers: { "User-Agent": "Mozilla/5.0 (compatible; evolve-bot/1.0)" } });
+    const type = (res.headers.get("content-type") || "").toLowerCase();
+    if (!res.ok || !res.body || Number(res.headers.get("content-length") || 0) > MAX_SITE_RESUME_BYTES) {
+      await res.body?.cancel();
+      why = `download gave HTTP ${res.status} (${type || "no type"}) from ${hostOf(res.url || url)}`;
+    } else {
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const isPdf = bytes.length > 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46; // "%PDF"
+      if (!isPdf) {
+        why = `download wasn't a PDF (${type || "no type"}, ${bytes.length} bytes, from ${hostOf(res.url || url)}) — probably a login or "no access" page`;
+      } else if (bytes.length <= MAX_SITE_RESUME_BYTES) {
+        const path = `${userId}/site-resume.pdf`;
+        let stored = "";
+        try {
+          const up = await fetch(`${SUPABASE_URL}/storage/v1/object/portfolio-files/${path}`, {
+            method: "POST",
+            headers: { "apikey": SERVICE_ROLE_KEY, "Authorization": `Bearer ${SERVICE_ROLE_KEY}`, "Content-Type": "application/pdf", "x-upsert": "true" },
+            body: bytes,
+          });
+          if (up.ok) stored = `${SUPABASE_URL}/storage/v1/object/public/portfolio-files/${path}`;
+          await up.body?.cancel();
+        } catch { /* keep going with the original link */ }
+        const pdf = await extractPdf(stored || res.url || url);
+        return { url: stored || res.url || url, file: true, text: pdf.text, links: pdf.links };
+      }
+    }
+  } catch (err) {
+    why = `download failed: ${(err as Error).message}`;
+  }
+  // fallback: Jina reads PDFs (and Drive viewer pages) as text
+  const page = await fetchRendered(url, 0);
+  const text = page.ok ? (page.fullText || page.text).replace(/^[\s\S]*?Markdown Content:\s*/, "").trim() : "";
+  const resumeWords = ["experience", "education", "skills", "projects", "employment", "university", "intern", "summary"].filter((w) => text.toLowerCase().includes(w)).length;
+  if (text.length > 300 && resumeWords >= 2 && !/sign in|request access|you need access/i.test(text.slice(0, 600))) {
+    return { url: link, file: false, text: text.slice(0, TEXT_SNIPPET_LEN), links: urlsInText(text) };
+  }
+  return { error: `${why}; Jina: ${page.ok ? `got ${text.length} chars that don't look like a resume` : page.renderedWith}` };
+}
+
 /* ── Main handler ────────────────────────────────────────────────────────── */
 
 serve(async (req) => {
@@ -1395,6 +1501,7 @@ serve(async (req) => {
     const portfolioLinks: string[] = [];
     const alreadyFetched = new Set<string>();
     let screenshotsDone: Promise<unknown> = Promise.resolve();
+    let siteResumeLinks: string[] = [];
 
     // ── Portfolio: base page (headless-rendered) + discovered same-domain sub-pages ──
     const portfolioTask = (async () => {
@@ -1446,6 +1553,7 @@ serve(async (req) => {
       const htmls = await Promise.all(
         rendered.map((p, i) => (p.html || i >= MAX_PAGES_RAW_HTML ? Promise.resolve(p.html) : fetchPagePlain(p.url).then((r) => (r.ok ? r.html : "")))),
       );
+      siteResumeLinks = resumeLinksOnPages(rendered, htmls);
       const contactLinks = harvestContacts(rendered.map((p) => p.fullText || p.text), htmls);
       // icon-only Behance/Dribbble buttons show up in the page code, not the text
       portfolioLinks.push(...contactLinks.socials.map((x) => x.url).filter((u) => platformProfileUrl(u)));
@@ -1533,6 +1641,40 @@ serve(async (req) => {
     })();
 
     await Promise.all([portfolioTask, resumeTask]);
+
+    if (!result.resume && siteResumeLinks.length) {
+      const failures: string[] = [];
+      for (const link of siteResumeLinks.slice(0, 3)) {
+        const found = await readLinkedResume(link, user_id);
+        if ("error" in found) {
+          failures.push(found.error);
+          continue;
+        }
+        resumeLinks.push(...found.links);
+        result.resume = {
+          source_url: found.url,
+          file: found.file,
+          is_pdf: found.file,
+          ok: true,
+          text: found.text || null,
+          found_on_portfolio: link,
+          note: found.file
+            ? found.text
+              ? "Resume PDF linked on the portfolio site."
+              : "Resume PDF linked on the portfolio site — no selectable text, the PDF itself is sent to the analysis."
+            : "Resume linked on the portfolio site — read as text through the page reader (the file itself couldn't be downloaded).",
+        };
+        break;
+      }
+      if (!result.resume) {
+        result.resume = {
+          source_url: siteResumeLinks[0],
+          ok: false,
+          text: null,
+          note: `A resume is linked on the portfolio but couldn't be read: ${failures.join(" | ").slice(0, 400)}`,
+        };
+      }
+    }
 
     // ── Linked work: open the project links found in the resume / portfolio ──
     const portfolioBase = (profile.portfolio_link as string) || "";
