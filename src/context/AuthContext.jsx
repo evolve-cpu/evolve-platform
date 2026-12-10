@@ -234,7 +234,19 @@ export function AuthProvider({ children }) {
       plan:                    profile.plan ?? null,
       plan_expires_at:         profile.plan_expires_at ?? null,
       review_credits:          profile.review_credits ?? 0,
-      verification_status:     profile.verification_status ?? null
+      verification_status:     profile.verification_status ?? null,
+      // platform redesign (platform_redesign_talent_pool.sql)
+      signup_method:           profile.signup_method ?? null,
+      career_stage:            profile.career_stage ?? null,
+      company:                 profile.company ?? null,
+      experience_years:        profile.experience_years ?? null,
+      design_area:             profile.design_area ?? null,
+      location:                profile.location ?? null,
+      talent_pool_status:      profile.talent_pool_status ?? null,
+      talent_pool_reason:      profile.talent_pool_reason ?? null,
+      talent_pool_applied_at:  profile.talent_pool_applied_at ?? null,
+      talent_pool_slot_id:     profile.talent_pool_slot_id ?? null,
+      earn_joined_at:          profile.earn_joined_at ?? null
     };
   }
 

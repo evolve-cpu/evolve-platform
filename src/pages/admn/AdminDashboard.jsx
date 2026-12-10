@@ -9,6 +9,7 @@ import UserAnalyticsTab from "./UserAnalyticsTab";
 import MentorshipV2Tab from "./MentorshipV2Tab";
 import EventsTab from "./EventsTab";
 import VerificationTab from "./VerificationTab";
+import TalentPoolTab from "./TalentPoolTab";
 import GrantAccessTab from "./GrantAccessTab";
 import TypetoberExamplesTab from "./TypetoberExamplesTab";
 import TypetoberReportTab from "./TypetoberReportTab";
@@ -1605,6 +1606,7 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
     { id: "mentorship-v2", label: "mentorship (individual)" },
     { id: "events", label: "events" },
     { id: "verification", label: "verification" },
+    { id: "talent-pool", label: "talent pool & platform" },
     { id: "typetober-report", label: "typetober report" },
     { id: "typetober", label: "typetober examples" },
     { id: "typetober-coupons", label: "typetober coupons" }
@@ -2832,6 +2834,7 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
         {/* "Get evolve verified" — call slots + booking review queue.
             Self-contained, same pattern as EventsTab. */}
         {activeTab === "verification" && !isAnantAdmin && <VerificationTab />}
+        {activeTab === "talent-pool" && !isAnantAdmin && <TalentPoolTab />}
         {/* manual access for off-platform payments / free grants — GrantAccessTab.jsx */}
         {activeTab === "grant-access" && !isAnantAdmin && <GrantAccessTab />}
         {activeTab === "platform-report" && !isAnantAdmin && <PlatformReportTab />}

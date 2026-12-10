@@ -140,7 +140,24 @@ function Post({ post, showChannel }) {
   );
 }
 
-export default function CommunityFeed() {
+// the yellow "Join" button, also used by the redesigned platform's page
+// header (which hides this feed's own title so there's only one)
+export function DiscordJoinButton({ className = "" }) {
+  return (
+    <a data-cta="app_community_join_discord"
+      href={DISCORD_INVITE}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={`flex-shrink-0 inline-flex items-center gap-2 rounded-full bg-[#5865F2] hover:bg-[#4752C4] text-white font-extrabold text-[13.5px] px-4 py-2.5 transition-colors ${className}`}
+    >
+      <DiscordGlyph className="w-4 h-4" />
+      Join
+    </a>
+  );
+}
+
+export default function CommunityFeed({ hideHeader = false, filterMenu = false }) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const [state, setState] = useState({ loading: true, posts: [], error: "" });
   const [channel, setChannel] = useState("all");
 
@@ -165,29 +182,65 @@ export default function CommunityFeed() {
 
   return (
     <div className="w-full max-w-2xl mx-auto pb-24">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-white font-extrabold text-2xl">Community</h2>
-          <p className="text-white/45 text-sm mt-1">What's happening on the Evolve Discord</p>
+      {!hideHeader && (
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-white font-extrabold text-2xl">Community</h2>
+            <p className="text-white/45 text-sm mt-1">What's happening on the Evolve Discord</p>
+          </div>
+          <DiscordJoinButton />
         </div>
-        <a data-cta="app_community_join_discord"
-          href={DISCORD_INVITE}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex-shrink-0 inline-flex items-center gap-2 rounded-full bg-evolve-yellow text-evolve-black font-extrabold text-[13.5px] px-4 py-2.5"
-        >
-          <DiscordGlyph className="w-4 h-4" />
-          Join
-        </a>
-      </div>
+      )}
 
-      {channels.length > 1 && (
+      {channels.length > 1 && filterMenu && (
+        <div className="relative mt-5 inline-block">
+          <button
+            type="button"
+            data-cta="app_community_filter"
+            aria-haspopup="true"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((o) => !o)}
+            className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-[13.5px] font-semibold text-white hover:border-white/30"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M4 6h16M7 12h10M10 18h4" />
+            </svg>
+            {channel === "all" ? "All channels" : `#${(channels.find(([id]) => id === channel) || [])[1] || ""}`}
+          </button>
+          {menuOpen && (
+            <>
+              <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+              <div role="menu" className="absolute left-0 top-full z-20 mt-2 min-w-[240px] rounded-2xl border border-white/15 bg-[#2a2a2d] p-1.5 shadow-2xl">
+                {[["all", "All channels"], ...channels.map(([id, name]) => [id, `#${name}`])].map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={channel === id}
+                    data-cta={`app_community_channel_${ctaSlug(id)}`}
+                    onClick={() => {
+                      setChannel(id);
+                      setMenuOpen(false);
+                    }}
+                    className={`block w-full rounded-xl px-3 py-2.5 text-left text-[14px] hover:bg-white/[0.07] ${channel === id ? "text-evolve-yellow font-bold" : "text-white"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {channels.length > 1 && !filterMenu && (
         <div className="mt-5 flex gap-2 overflow-x-auto no-scrollbar -mx-1 px-1">
           {[["all", "All"], ...channels.map(([id, name]) => [id, `#${name}`])].map(([id, label]) => (
             <button data-cta={`app_community_channel_${ctaSlug(id)}`}
               key={id}
               type="button"
               onClick={() => setChannel(id)}
+              aria-pressed={channel === id}
               className={`flex-shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-semibold border transition-colors ${
                 channel === id
                   ? "bg-white text-evolve-black border-white"

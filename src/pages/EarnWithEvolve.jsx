@@ -85,8 +85,10 @@ const CtaButton = ({
   </button>
 );
 
-// Creator program application form (src/pages/CreatorApplication.jsx)
-const APPLY_PATH = "/earn-with-evolve/apply";
+// joining happens inside the platform now: /app/earn sends signed-out
+// visitors through sign-in (and the welcome screen) first, then opens the
+// two-step join form there. The old /earn-with-evolve/apply form is gone.
+const APPLY_PATH = "/app/earn";
 
 const IWantInButton = ({ trackLabel, mobile = false }) => {
   const navigate = useNavigate();

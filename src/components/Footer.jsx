@@ -55,6 +55,7 @@ const Footer = ({ onContactClick }) => {
     { path: "/events", label: "Events" },
     { path: "/mentorship", label: "Mentorship" },
     { path: "/portfolio-review", label: "Portfolio review" },
+    { path: "/earn-with-evolve", label: "Earn with evolve" },
     { path: "/community", label: "Community" },
     { path: "/pricing", label: "Pricing" },
     { path: "/about", label: "About" },

@@ -4,6 +4,8 @@ import { supabase } from "../supabaseClient";
 import { useAuth } from "../hooks/useAuth";
 import PublicProfile from "./PublicProfile";
 import Typetober from "./Typetober/Typetober";
+import WelcomeOnboarding from "../components/platform/WelcomeOnboarding";
+import { useDevFlags } from "../components/platform/devFlags";
 
 /**
  * The signed-in platform, at /app/*. Every section has its own URL so back /
@@ -32,6 +34,7 @@ export default function PlatformApp() {
   const location = useLocation();
   const [trialReady, setTrialReady] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const dev = useDevFlags();
 
   const needsTrialStart = !!user && !user.trial_started_at;
 
@@ -106,6 +109,9 @@ export default function PlatformApp() {
   }
 
   if (!trialReady) return <PlatformLoading />;
+
+  // first landing: "Hey <name>" + Studying / Working (see WelcomeOnboarding)
+  if (!user.career_stage || dev.welcome) return <WelcomeOnboarding preview={!!user.career_stage} />;
 
   return (
     <Routes>

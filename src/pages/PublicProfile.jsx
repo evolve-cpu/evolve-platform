@@ -44,6 +44,9 @@ import {
   right_arrow_icon
 } from "../assets/images/Nav";
 import { ctaArea } from "../utils/analytics";
+import MobilePlatform from "../components/platform/MobilePlatform";
+import DesktopPlatform from "../components/platform/DesktopPlatform";
+import { useAppSetting, AI_PROFILE_SETTING } from "../lib/appSettings";
 
 // short encouragement line shown under the stage badge in the growth rail,
 // one per unique label in STAGE_LABELS (src/lib/growthStage.js).
@@ -836,7 +839,25 @@ const PROGRAMME_PATHS = {
   account: "account/details",
   invoice: "account/invoice"
 };
-const APP_TABS = ["profile", "grow", "events", "community"];
+const APP_TABS = ["profile", "grow", "events", "community", "earn", "network", "settings"];
+// the desktop layout only has these; the rest are phone-only (MobilePlatform)
+const DESKTOP_TABS = ["profile", "grow", "events", "community"];
+
+// phones get the redesigned platform (src/components/platform). Read
+// synchronously on first render so a phone never flashes the desktop layout.
+const MOBILE_QUERY = "(max-width: 767px)";
+function useIsPhone() {
+  const [phone, setPhone] = useState(
+    () => typeof window !== "undefined" && window.matchMedia(MOBILE_QUERY).matches
+  );
+  useEffect(() => {
+    const mql = window.matchMedia(MOBILE_QUERY);
+    const onChange = () => setPhone(mql.matches);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+  return phone;
+}
 
 function appPathFor(tab, programme) {
   if (programme && PROGRAMME_PATHS[programme])
@@ -880,6 +901,8 @@ export default function PublicProfile({ platform = false }) {
   const username = platform ? user?.username : params.username;
   const isOwner = !!user?.username && user.username === username;
   const appView = platform ? parseAppPath(location.pathname) : null;
+  const isPhone = useIsPhone();
+  const aiProfileEnabled = useAppSetting(AI_PROFILE_SETTING) === true;
 
   useEffect(() => {
     if (platform || !isOwner) return;
@@ -935,16 +958,17 @@ export default function PublicProfile({ platform = false }) {
   // pane is open — independent of `activeProgramme` above, which still
   // handles portfolio-review/mentorship/account/etc. exactly as before.
   const [localTab, setLocalTab] = useState("profile");
-  const activeTab = appView ? appView.tab : localTab;
+  const rawTab = appView ? appView.tab : localTab;
+  const activeTab = DESKTOP_TABS.includes(rawTab) ? rawTab : "profile";
 
   // which platform areas this user has opened, for the admin platform report
   useEffect(() => {
     if (!appView || !isOwner) return;
     const programmeArea = { "portfolio-review": "portfolio_review", mentorship: "mentorship" };
-    const area = activeProgramme ? programmeArea[activeProgramme] : activeTab;
+    const area = activeProgramme ? programmeArea[activeProgramme] : rawTab;
     if (area) pingActive(user.id, area);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, activeProgramme, isOwner]);
+  }, [rawTab, activeProgramme, isOwner]);
 
   // on the platform these push a new URL (so the browser back button steps
   // back through tabs/panels); on the public page they're plain state
@@ -1353,6 +1377,24 @@ export default function PublicProfile({ platform = false }) {
     );
   }
 
+  // the owner's platform is the Dec 2026 redesign: MobilePlatform on
+  // phones, DesktopPlatform from 768px up. The trial / membership effects
+  // above still run for both; they reuse the account actions below. The
+  // layout further down is now only the public /profile/:username page.
+  if (platform && isOwner) {
+    const Platform = isPhone ? MobilePlatform : DesktopPlatform;
+    return (
+      <Platform
+        appView={appView}
+        evolveReview={evolveReview}
+        mentorshipEnrollment={mentorshipEnrollment}
+        onLogOut={confirmLogOut}
+        onDeleteAccount={handleDeleteAccount}
+        trialBar={<TrialBar user={user} />}
+      />
+    );
+  }
+
   const showOwnerTools = isOwner;
 
   return (
@@ -1717,7 +1759,7 @@ export default function PublicProfile({ platform = false }) {
               )}
 
               {isOwner ? (
-                <ProfileTabPane user={user} />
+                <ProfileTabPane user={user} aiEnabled={aiProfileEnabled} />
               ) : (
                 card?.ai_profile && (
                   <AIProfileReveal

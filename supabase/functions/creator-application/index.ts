@@ -1,10 +1,17 @@
-// "Earn with evolve" creator program application handler.
+// "Earn with evolve" creator program handler.
 //
-// Called by /earn-with-evolve/apply (src/pages/CreatorApplication.jsx).
-//   1. validates the submission
-//   2. stores it in public.creator_applications (service role)
-//   3. emails the evolve team (content@evolvedesign.academy) with every answer
-//   4. emails the applicant a "we got your application" confirmation
+// body.kind:
+//   "platform_join"  the two-step join form on /app/earn (EarnView.jsx).
+//                    Signed-in only. Stores it in creator_applications
+//                    (source 'platform'), stamps profiles.earn_joined_at,
+//                    emails content@ every answer and welcomes the person.
+//   "submission"     a post sent in for approval (earn_submissions row,
+//                    inserted by the browser). Emails content@ the details
+//                    and confirms to the person. Approval happens in
+//                    Admin → "talent pool & platform".
+//   (none)           the old website form (/earn-with-evolve/apply) —
+//                    that page now redirects to /app/earn; kept so an
+//                    old open tab still submits.
 //
 // Runs as a Supabase Edge Function (not a Vercel one) to stay under Vercel's
 // per-project serverless function cap.
@@ -105,6 +112,9 @@ serve(async (req) => {
   } catch {
     return json({ error: "invalid body" }, 400);
   }
+
+  if (body.kind === "platform_join") return platformJoin(req, body);
+  if (body.kind === "submission") return submissionNotify(req, body);
 
   // honeypot — real users never see or fill this field
   if (str(body.website)) return json({ ok: true });
@@ -222,3 +232,163 @@ serve(async (req) => {
 
   return json({ ok: true });
 });
+
+/* ── platform: join the program ──────────────────────────────────────── */
+const HOSTS: Record<string, RegExp> = {
+  Instagram: /^(?:https?:\/\/)?(?:www\.|m\.)?instagram\.com\/[^\s\/?#][^\s]*$/i,
+  LinkedIn: /^(?:https?:\/\/)?(?:www\.|m\.)?linkedin\.com\/[^\s\/?#][^\s]*$/i,
+  YouTube: /^(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/[^\s\/?#][^\s]*$/i
+};
+
+const table = (rows: [string, string | string[] | number | null][]) => `
+  <table cellpadding="8" style="border-collapse:collapse;width:100%">
+    ${rows
+      .map(
+        ([k, v]) => `<tr style="border-bottom:1px solid #eee">
+          <td style="vertical-align:top;width:190px;color:#555"><strong>${k}</strong></td>
+          <td style="vertical-align:top">${fmt(v)}</td>
+        </tr>`
+      )
+      .join("")}
+  </table>`;
+
+async function profileOf(id: string) {
+  const { data } = await supabase.from("profiles").select("name, email, username").eq("id", id).maybeSingle();
+  return data as { name: string | null; email: string | null; username: string | null } | null;
+}
+
+async function platformJoin(req: Request, body: Record<string, unknown>) {
+  const user_id = await resolveUserId(req);
+  if (!user_id) return json({ error: "sign in first" }, 401);
+  const me = await profileOf(user_id);
+  if (!me?.email) return json({ error: "no email on this account" }, 400);
+
+  const rawLinks = (body.links && typeof body.links === "object" ? body.links : {}) as Record<string, unknown>;
+  const links: Record<string, string> = {};
+  for (const k of Object.keys(HOSTS)) {
+    const v = str(rawLinks[k], 300);
+    if (v) links[k] = v;
+  }
+  const followers = str(body.followers, 50);
+  const posting_frequency = str(body.posting_frequency, 50);
+  const content_types = list(body.content_types);
+  const bad =
+    !Object.keys(links).length ||
+    Object.entries(links).some(([k, v]) => !HOSTS[k].test(v)) ||
+    !followers ||
+    !posting_frequency ||
+    !content_types.length ||
+    body.adult !== true;
+  if (bad) return json({ error: "missing or invalid fields" }, 400);
+
+  const name = me.name || me.email.split("@")[0];
+  const platforms = Object.keys(links);
+  const profile_links = platforms.map((k) => `${k}: ${links[k]}`).join("\n");
+
+  const { error: dbError } = await supabase.from("creator_applications").insert({
+    user_id,
+    email: me.email,
+    name,
+    platforms,
+    profile_links,
+    followers,
+    posting_frequency,
+    content_types,
+    source: "platform",
+    adult_confirmed: true
+  });
+  if (dbError) console.error("creator_applications insert failed:", dbError.message);
+
+  const joinedAt = new Date().toISOString();
+  const { error: pErr } = await supabase.from("profiles").update({ earn_joined_at: joinedAt }).eq("id", user_id);
+  if (pErr) console.error("earn_joined_at update failed:", pErr.message);
+  if (dbError && pErr) return json({ error: "could not join, please try again" }, 500);
+
+  const teamHtml = `
+    <div style="font-family:Arial,sans-serif;color:#111;max-width:640px">
+      <h2 style="margin:0 0 4px">New creator joined the program</h2>
+      <p style="margin:0 0 16px;color:#555">Earn with evolve · from the platform · ${new Date().toUTCString()}</p>
+      ${table([
+        ["Name", name],
+        ["Email", me.email],
+        ["Profile", me.username ? `https://evolvedesign.academy/profile/${me.username}` : null],
+        ["Active on", profile_links],
+        ["Followers (approx.)", followers],
+        ["Posting frequency", posting_frequency],
+        ["Enjoys creating", content_types],
+        ["18+ and own work", "Confirmed"]
+      ])}
+    </div>`;
+  try {
+    await sendBrevo(TEAM_EMAIL, `Creator joined — ${name}`, teamHtml, me.email);
+  } catch (err) {
+    console.error("team email failed:", (err as Error).message);
+  }
+
+  const first = escapeHtml(name.split(/\s+/)[0]);
+  const userHtml = `
+    <div style="font-family:Arial,sans-serif;color:#111;max-width:560px;line-height:1.55">
+      <p>Hi ${first},</p>
+      <p>You're in the <strong>evolve creator program</strong>.</p>
+      <p>Here's how it works: use evolve (a session, a review, mentorship or a challenge), then send us your post from the <strong>Earn</strong> tab on the platform before you publish it. We review every post within 7 days. Once it's approved, post it within 30 days and tag evolve, and your reward lands within 7 days.</p>
+      <p>Honest beats polished, and it doesn't have to be positive. Questions? Just reply to this email.</p>
+      <p style="margin-top:24px">— team evolve</p>
+    </div>`;
+  try {
+    await sendBrevo(me.email, "You're in the evolve creator program", userHtml, TEAM_EMAIL);
+  } catch (err) {
+    console.error("welcome email failed:", (err as Error).message);
+  }
+
+  return json({ ok: true, earn_joined_at: joinedAt });
+}
+
+/* ── platform: a post sent in for approval ─────────────────────────────── */
+async function submissionNotify(req: Request, body: Record<string, unknown>) {
+  const user_id = await resolveUserId(req);
+  if (!user_id) return json({ error: "sign in first" }, 401);
+  const id = str(body.submission_id, 64);
+  const { data: s } = await supabase.from("earn_submissions").select("*").eq("id", id).eq("user_id", user_id).maybeSingle();
+  if (!s) return json({ error: "submission not found" }, 404);
+  const me = await profileOf(user_id);
+  const name = me?.name || me?.email?.split("@")[0] || "A creator";
+  const label = `${str(body.platform_label, 60) || s.platform} · ${str(body.format_label, 80) || s.format}`;
+
+  const links = (u: string | null) => (u ? `<a href="${escapeHtml(u)}">${escapeHtml(u)}</a>` : "—");
+  const teamHtml = `
+    <div style="font-family:Arial,sans-serif;color:#111;max-width:640px">
+      <h2 style="margin:0 0 4px">New post sent for approval</h2>
+      <p style="margin:0 0 16px;color:#555">Earn with evolve · approve it in Admin → talent pool &amp; platform</p>
+      <table cellpadding="8" style="border-collapse:collapse;width:100%">
+        <tr style="border-bottom:1px solid #eee"><td style="width:190px;color:#555"><strong>Creator</strong></td><td>${escapeHtml(name)} (${escapeHtml(me?.email || "")})</td></tr>
+        <tr style="border-bottom:1px solid #eee"><td style="color:#555"><strong>Post</strong></td><td>${escapeHtml(label)}</td></tr>
+        <tr style="border-bottom:1px solid #eee"><td style="color:#555"><strong>Caption</strong></td><td>${fmt(s.caption)}</td></tr>
+        <tr style="border-bottom:1px solid #eee"><td style="color:#555"><strong>Video</strong></td><td>${links(s.video_url)}</td></tr>
+        <tr style="border-bottom:1px solid #eee"><td style="color:#555"><strong>Draft</strong></td><td>${links(s.draft_url)}</td></tr>
+        <tr style="border-bottom:1px solid #eee"><td style="color:#555"><strong>PDF</strong></td><td>${links(s.pdf_url)}</td></tr>
+        <tr><td style="vertical-align:top;color:#555"><strong>Images</strong></td><td>${(s.image_urls || []).map((u: string) => links(u)).join("<br />") || "—"}</td></tr>
+      </table>
+    </div>`;
+  try {
+    await sendBrevo(TEAM_EMAIL, `Post for approval — ${name} (${label})`, teamHtml, me?.email || undefined);
+  } catch (err) {
+    console.error("team email failed:", (err as Error).message);
+  }
+
+  if (me?.email) {
+    const first = escapeHtml(name.split(/\s+/)[0]);
+    const userHtml = `
+      <div style="font-family:Arial,sans-serif;color:#111;max-width:560px;line-height:1.55">
+        <p>Hi ${first},</p>
+        <p>We've got your post for approval (<strong>${escapeHtml(label)}</strong>).</p>
+        <p>We'll review it within 7 days and let you know. You can check on it any time under <strong>Earn → Status</strong> on the platform. Once it's approved, post it within 30 days and tag evolve.</p>
+        <p style="margin-top:24px">— team evolve</p>
+      </div>`;
+    try {
+      await sendBrevo(me.email, "We've got your post for approval", userHtml, TEAM_EMAIL);
+    } catch (err) {
+      console.error("confirmation email failed:", (err as Error).message);
+    }
+  }
+  return json({ ok: true });
+}

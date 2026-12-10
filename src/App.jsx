@@ -1066,9 +1066,6 @@ const Quiz = lazy(() => import("./pages/Quiz"));
 const Community = lazy(() => import("./pages/Community.jsx"));
 const PortfolioReview = lazy(() => import("./pages/PortfolioReview.jsx"));
 const EarnWithEvolve = lazy(() => import("./pages/EarnWithEvolve.jsx"));
-const CreatorApplication = lazy(
-  () => import("./pages/CreatorApplication.jsx")
-);
 const PortfolioReviewForInstitutions = lazy(
   () => import("./pages/PortfolioReviewForInstitutions.jsx")
 );
@@ -1751,9 +1748,11 @@ const AppLayout = () => {
             <Route path="/community" element={<Community />} />
             <Route path="/portfolio-review" element={<PortfolioReview />} />
             <Route path="/earn-with-evolve" element={<EarnWithEvolve />} />
+            {/* the creator form moved into the platform (/app/earn); signed-out
+                visitors go through sign-in first (PlatformApp) */}
             <Route
               path="/earn-with-evolve/apply"
-              element={<CreatorApplication />}
+              element={<Navigate to="/app/earn" replace />}
             />
             <Route
               path="/for-institutes/portfolio-review-programme"

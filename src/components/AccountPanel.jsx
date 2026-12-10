@@ -2110,6 +2110,48 @@ function FactRow({ title, sub, meta, note, href }) {
   );
 }
 
+// The spiral timeline built from the same work + education facts shown in the
+// lists above, so the two always agree (the AI's own career_timeline guessed
+// fewer entries). One stop per role / degree, at its start date. Undated items
+// are left out; if nothing has a date, the AI's timeline is used instead.
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+function factDate(text) {
+  const s = String(text || "").toLowerCase();
+  const y = s.match(/(19|20)\d{2}/);
+  if (!y) return null;
+  const m = MONTHS.findIndex((mo) => s.includes(mo));
+  return { year: Number(y[0]), month: m < 0 ? 0 : m };
+}
+function timelineFromFacts(facts) {
+  if (!facts) return [];
+  const items = [];
+  const push = (kind, x, title) => {
+    const d = factDate(factText(x) || x.start) || factDate(x.end);
+    if (d && title) items.push({ ...d, kind, title });
+  };
+  (facts.work || []).forEach((w) =>
+    push(
+      "Work Experience",
+      w,
+      factText(w) ||
+        [w.title, w.organisation && w.organisation !== "Freelance" ? w.organisation : "", WORK_KIND[w.kind] && w.kind !== "full_time" ? `(${WORK_KIND[w.kind]})` : ""]
+          .filter(Boolean)
+          .join(" · ")
+          .replace(" · (", " (")
+    )
+  );
+  (facts.education || []).forEach((e) =>
+    push("Academics", e, factText(e) || [e.qualification, e.institution].filter(Boolean).join(" · "))
+  );
+  items.sort((a, b) => a.year * 12 + a.month - (b.year * 12 + b.month));
+  return items.map((it, i) => ({
+    year_index: i + 1,
+    calendar_year: String(it.year),
+    title: it.title,
+    category: it.kind
+  }));
+}
+
 function FactsSections({ facts }) {
   if (!facts) return null;
   const list = (k) => (Array.isArray(facts[k]) ? facts[k] : []);
@@ -2345,7 +2387,8 @@ export function AIProfileReveal({
   const technicalSkills = technical_skills?.length
     ? technical_skills
     : skills?.map((s) => s?.skill).filter(Boolean) || [];
-  const timelineEntries = (career_timeline || []).map((e) => ({
+  const factsTimeline = timelineFromFacts(profile.facts);
+  const timelineEntries = (factsTimeline.length ? factsTimeline : career_timeline || []).map((e) => ({
     ...e,
     category: e.category || "Work Experience"
   }));
@@ -2722,7 +2765,11 @@ function ProfileUploadSheet({
    donut/timeline) in place. Previously this lived inside MyAccountPanel
    behind the avatar menu — moved here so it's the tab's own first-class
    content instead of something buried in account settings. ── */
-export function ProfileTabPane({ user }) {
+// aiEnabled: the admin switch (app_settings.ai_profile_building_enabled) —
+//   off hides building, the AI profile and verification for the user.
+// aiOnly: just the AI-profile part, for the phone layout
+//   (src/components/platform/ProfileHome.jsx), which has its own header.
+export function ProfileTabPane({ user, aiEnabled = true, aiOnly = false }) {
   const [loaded, setLoaded] = useState(false);
 
   const [portfolioLink, setPortfolioLink] = useState("");
@@ -2915,6 +2962,7 @@ export function ProfileTabPane({ user }) {
   // confetti with Publish & share. Once per user (localStorage).
   useEffect(() => {
     if (!loaded || verificationStatus !== "verified" || !access.full || !user?.id) return;
+    if (!aiEnabled) return; // AI profile switched off from the admin panel
     const key = `evolve_verified_sheet_seen_${user.id}`;
     try {
       if (localStorage.getItem(key)) return;
@@ -2924,7 +2972,7 @@ export function ProfileTabPane({ user }) {
     }
     membership.showVerified(isPublic ? handleCopyShareLink : handlePublish);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, verificationStatus, access.full, user?.id]);
+  }, [loaded, verificationStatus, access.full, user?.id, aiEnabled]);
 
   async function uploadFile(file, prefix) {
     const ext = file.name.split(".").pop();
@@ -3143,7 +3191,8 @@ export function ProfileTabPane({ user }) {
   // the refresh icon on the competency matrix). Only offered before a
   // verification round has started — once one's in flight, VerifyCard
   // below shows its status instead.
-  const canVerify = ENABLE_PORTFOLIO_AI && aiProfile;
+  const aiOn = ENABLE_PORTFOLIO_AI && aiEnabled;
+  const canVerify = aiOn && aiProfile;
   const wasVerified = canVerify && verificationStatus === "verified";
   const isVerified = wasVerified && access.full;
   const profileLocked = wasVerified && !access.full;
@@ -3167,6 +3216,8 @@ export function ProfileTabPane({ user }) {
           (see PublicProfile.jsx), so this is the only place avatar/name/
           credentials render here. Once verified it becomes the gold
           "evolve verified" card with a looping metal-gloss sweep. */}
+      {aiOnly && verifyButton}
+      {!aiOnly && (
       <div
         className={
           isVerified
@@ -3257,6 +3308,7 @@ export function ProfileTabPane({ user }) {
           dark={isVerified}
         />
       </div>
+      )}
 
       {profileLocked && (
         <div className="at-priv">
@@ -3309,7 +3361,7 @@ export function ProfileTabPane({ user }) {
           above starts the flow) and the verified state lives in the header
           card above; in-flight states (booked/verifying/needs attention)
           still render here. */}
-      {ENABLE_PORTFOLIO_AI &&
+      {aiOn &&
         aiProfile &&
         verificationStatus &&
         !wasVerified && (
@@ -3339,7 +3391,7 @@ export function ProfileTabPane({ user }) {
 
       {/* hidden until the AI profile exists — a brand-new account only
           sees the "Build your evolve profile" prompt below */}
-      {(!ENABLE_PORTFOLIO_AI || aiProfile) && (
+      {!aiOnly && (!aiOn || aiProfile) && (
         <div className="rounded-[18px] border border-white/[0.08] bg-[#1c1c1e] px-4 pt-1.5 pb-4">
           <p className="text-white font-bricolage font-extrabold text-base pt-2.5 mb-3">
             evolve participation
@@ -3356,7 +3408,7 @@ export function ProfileTabPane({ user }) {
         </div>
       )}
 
-      {ENABLE_PORTFOLIO_AI &&
+      {aiOn &&
         (aiProfile ? (
           <>
             <AIProfileReveal
@@ -3428,7 +3480,7 @@ export function ProfileTabPane({ user }) {
           </div>
         ))}
 
-      {ENABLE_PORTFOLIO_AI && uploadOpen && (
+      {aiOn && uploadOpen && (
         <ProfileUploadSheet
           portfolioMode={portfolioMode}
           setPortfolioMode={setPortfolioMode}
