@@ -71,19 +71,21 @@ type ExtractedProfile = {
   outlinks_summary?: Record<string, number>;
 };
 
-/* ── auth: caller must be an Evolve admin ───────────────────────────────── */
+/* ── auth: caller must be an Evolve admin, or the person themself (signed in)
+   building their own AI profile — the app runs facts → analyze for them ── */
 
-async function callerIsAdmin(req: Request): Promise<{ ok: boolean; email?: string }> {
+async function callerIsAdmin(req: Request): Promise<{ ok: boolean; email?: string; userId?: string }> {
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
   if (!token) return { ok: false };
   const u = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SERVICE_ROLE_KEY, Authorization: `Bearer ${token}` } });
   if (!u.ok) return { ok: false };
   const user = await u.json();
   const email = String(user?.email ?? "").toLowerCase();
-  if (!email || !user?.email_confirmed_at) return { ok: false };
+  const userId = String(user?.id ?? "");
+  if (!email || !user?.email_confirmed_at) return { ok: false, userId };
   const a = await fetch(`${SUPABASE_URL}/rest/v1/admin_users?email=eq.${encodeURIComponent(email)}&select=email`, { headers: DB_HEADERS });
   const rows = a.ok ? await a.json() : [];
-  return { ok: Array.isArray(rows) && rows.length > 0, email };
+  return { ok: Array.isArray(rows) && rows.length > 0, email, userId };
 }
 
 async function dbFetchProfile(userId: string): Promise<Record<string, unknown> | null> {
@@ -924,11 +926,11 @@ serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const admin = await callerIsAdmin(req);
-    if (!admin.ok) return json({ error: "admins only" }, 403);
-
     const body = await req.json().catch(() => ({}));
     const userId = String(body.user_id ?? "");
     if (!/^[0-9a-f-]{36}$/i.test(userId)) return json({ error: "user_id is required" }, 400);
+    const self = !!admin.userId && admin.userId === userId;
+    if (!admin.ok && !self) return json({ error: "admins only (or the signed-in person, for their own profile)" }, 403);
 
     const profile = await dbFetchProfile(userId);
     const extracted = profile?.extracted_profile as ExtractedProfile | undefined;
@@ -1022,7 +1024,7 @@ serve(async (req) => {
     const ins = await fetch(`${SUPABASE_URL}/rest/v1/profile_facts`, {
       method: "POST",
       headers: { ...DB_HEADERS, "Prefer": "return=representation" },
-      body: JSON.stringify({ user_id: userId, facts: ok.facts, sources, provider, model: ok.model, created_by_email: admin.email }),
+      body: JSON.stringify({ user_id: userId, facts: ok.facts, sources, provider, model: ok.model, created_by_email: admin.ok ? admin.email : `self:${admin.email ?? ""}` }),
     });
     if (!ins.ok) return json({ error: `couldn't save facts: ${(await ins.text()).slice(0, 300)}` }, 500);
     const [row] = await ins.json();

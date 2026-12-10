@@ -476,11 +476,12 @@ async function dbUpdate(userId: string, payload: Record<string, unknown>): Promi
   });
 }
 
-async function dbFetchExtracted(userId: string): Promise<ExtractedProfile | null> {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${userId}&select=extracted_profile`, { headers: DB_HEADERS });
-  if (!res.ok) return null;
+async function dbFetchExtracted(userId: string): Promise<{ extracted: ExtractedProfile | null; scrapedAt: string | null }> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${userId}&select=extracted_profile,extracted_profile_updated_at`, { headers: DB_HEADERS });
+  if (!res.ok) return { extracted: null, scrapedAt: null };
   const rows = await res.json();
-  return Array.isArray(rows) && rows.length > 0 ? rows[0]?.extracted_profile ?? null : null;
+  const row = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+  return { extracted: row?.extracted_profile ?? null, scrapedAt: row?.extracted_profile_updated_at ?? null };
 }
 
 /* ── Checked facts: the newest Profile Facts run for this person + the team's
@@ -522,6 +523,74 @@ const FACT_LISTS: Record<string, [string, (x: any) => string]> = {
   articles: ["Articles written", (a) => [a.title, a.publication, a.url].filter(Boolean).join(" — ")],
   books: ["Books read", (b) => [b.title, b.author].filter(Boolean).join(" — ")],
 };
+
+// The facts with the team's checks applied, stored on the AI profile so the
+// report shows them as they are (work, education, projects…) instead of the
+// AI retelling them. Wrong-and-uncorrected items are dropped; a corrected list
+// item keeps its fields plus `corrected` (the team's text); a team-added one is
+// { added: text }.
+// deno-lint-ignore no-explicit-any
+function appliedFacts(run: FactsRun | null): Record<string, any> | null {
+  if (!run?.facts) return null;
+  const byPath = new Map(run.checks.map((c) => [c.fact_path, c]));
+  const F = run.facts;
+  // deno-lint-ignore no-explicit-any
+  const out: Record<string, any> = {};
+  for (const k of ["name", "email", "location", "personal_statement", "photo", "design_field", "sector", "team_work"]) {
+    const c = byPath.get(k);
+    const v = F[k]?.status !== "not_found" ? F[k]?.value : "";
+    if (c?.verdict === "wrong" || (c && c.verdict !== "correct" && c.correct_value)) out[k] = c.correct_value || "";
+    else out[k] = v || c?.correct_value || "";
+  }
+  if (out.photo && F.photo_crop?.box?.length === 4 && byPath.get("photo")?.verdict !== "wrong") out.photo_crop = F.photo_crop.box;
+  const exp = F.experience;
+  if (exp && byPath.get("experience")?.verdict !== "wrong") {
+    out.experience = { full_time_years: exp.full_time_years ?? 0, internship_years: exp.internship_years ?? 0, freelance_years: exp.freelance_years ?? 0 };
+  }
+  for (const k of ["work", "education", "certifications", "projects", "clients", "testimonials", "tools", "social_links", "articles"]) {
+    // deno-lint-ignore no-explicit-any
+    const items: any[] = [];
+    (Array.isArray(F[k]) ? F[k] : []).forEach((x: Record<string, unknown>, i: number) => {
+      const c = byPath.get(`${k}[${i}]`);
+      const { source: _s, evidence: _e, ...item } = x;
+      if (!c || c.verdict === "correct") items.push({ ...item, verified: c?.verdict === "correct" });
+      else if (c.correct_value) items.push({ ...item, corrected: c.correct_value, verified: true });
+    });
+    for (const c of run.checks) if (c.fact_path.startsWith(`${k}[+`) && c.correct_value) items.push({ added: c.correct_value, verified: true });
+    out[k] = items;
+  }
+  out.facts_run_id = run.id;
+  return out;
+}
+
+const PLATFORM_KEYS: Array<[RegExp, string]> = [[/linkedin/i, "linkedin"], [/github/i, "github"], [/behance/i, "behance"], [/dribbble/i, "dribbble"]];
+
+// Facts are checked with evidence, so where they exist they win over the AI's
+// retelling: name, location, testimonials (verbatim) and missing links.
+// deno-lint-ignore no-explicit-any
+function overlayFacts(profile: Record<string, any>, facts: Record<string, any> | null) {
+  if (!facts) return;
+  profile.facts = facts;
+  if (facts.name) profile.name = facts.name;
+  if (facts.location) profile.location = facts.location;
+  const quotes = (facts.testimonials ?? [])
+    .map((t: Record<string, string>) => ({ quote: t.corrected || t.added || t.quote, author: t.corrected || t.added ? null : t.author || null, role: t.author_role || null, source: "Profile facts" }))
+    .filter((t: { quote?: string }) => t.quote);
+  if (quotes.length) profile.testimonials = quotes;
+  const links = (profile.links ??= { linkedin: null, github: null, behance: null, dribbble: null, personal_website: null, email: null, other: [] });
+  if (!links.email && facts.email) links.email = facts.email;
+  links.other = Array.isArray(links.other) ? links.other : [];
+  for (const s of facts.social_links ?? []) {
+    const url = s.corrected || s.added || s.url;
+    if (!url || !/^https?:\/\/|^www\./i.test(url)) continue;
+    const key = PLATFORM_KEYS.find(([re]) => re.test(`${s.platform ?? ""} ${url}`))?.[1];
+    if (key) {
+      if (!links[key]) links[key] = url;
+    } else if (!links.other.some((o: { url: string }) => o.url === url) && url !== links.personal_website) {
+      links.other.push({ platform: s.platform || "link", url });
+    }
+  }
+}
 
 function factsSection(run: FactsRun | null): string {
   if (!run?.facts) return "";
@@ -1172,7 +1241,7 @@ serve(async (req) => {
 
     await dbUpdate(user_id, { ai_profile_status: "pending" });
 
-    const extracted = await dbFetchExtracted(user_id);
+    const { extracted, scrapedAt } = await dbFetchExtracted(user_id);
     if (!extracted) {
       await dbUpdate(user_id, { ai_profile_status: "failed" });
       return new Response(
@@ -1181,7 +1250,11 @@ serve(async (req) => {
       );
     }
 
-    const factsRun = await dbFetchFacts(user_id);
+    // facts from an older scrape (a different resume/portfolio) are only kept
+    // if the team checked them; otherwise they could describe old material
+    const latestFacts = await dbFetchFacts(user_id);
+    const factsFresh = !!latestFacts && (!scrapedAt || Date.parse(latestFacts.created_at) >= Date.parse(scrapedAt) || latestFacts.checks.length > 0);
+    const factsRun = factsFresh ? latestFacts : null;
     const rawText = [factsSection(factsRun), buildRawText(extracted)].filter((s) => s.trim()).join("\n\n");
     const pdfDocs = collectPdfDocs(extracted);
     const images = await loadImages(collectImages(extracted, MAX_IMAGES_GEMINI));
@@ -1234,9 +1307,11 @@ serve(async (req) => {
     profile.ai_provider = usedProvider;
     profile.ai_model = success.model;
     if (providerErrors.length) profile.provider_fallback = providerErrors;
+    overlayFacts(profile, appliedFacts(factsRun));
     // what this profile was built from (shown in the admin)
     profile.built_from = {
       facts_run: factsRun ? { id: factsRun.id, created_at: factsRun.created_at, checked: factsRun.checks.length } : null,
+      facts_skipped_as_stale: !!latestFacts && !factsRun,
       portfolio_pages: extracted.portfolio?.pages?.length ?? 0,
       resume: !!(extracted.resume?.text || extracted.resume?.source_url),
       linked_works_opened: (extracted.outlinks ?? []).filter((o) => o.status === "opened").length,

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { supabase } from "../../supabaseClient";
 import { supabaseAdmin } from "../../supabaseAdminClient";
 import { AIProfileReveal } from "../../components/AccountPanel";
 import ProfileReviewPanel from "./ProfileReviewPanel";
@@ -294,6 +295,22 @@ export default function AIProfilesTab() {
       }
 
       await callEdgeFn("extract-profile-data", row.userId);
+      // facts first (admin session), so the AI profile is built on them;
+      // a failure here doesn't stop the profile
+      try {
+        const { data: sess } = await supabase.auth.getSession();
+        const token = sess?.session?.access_token;
+        if (token) {
+          const fr = await fetch(`${SUPABASE_URL}/functions/v1/extract-profile-facts`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON_KEY },
+            body: JSON.stringify({ user_id: row.userId })
+          });
+          if (!fr.ok) console.warn("profile facts:", (await fr.text()).slice(0, 300));
+        }
+      } catch (e) {
+        console.warn("profile facts:", e?.message);
+      }
       const analyzed = await callEdgeFn("analyze-profile-data", row.userId);
 
       setRows((prev) =>

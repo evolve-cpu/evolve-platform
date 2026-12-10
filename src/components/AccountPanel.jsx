@@ -2062,6 +2062,213 @@ function CareerTrajectory({ trajectory }) {
 // one above it by a horizontal rule.
 // One fold of the "evolve profile" card — uppercase grey label + a hairline
 // between folds, matching the reference's .jc-section-label / .jc-hr.
+// ── Facts sections: work, education, projects, clients, certifications ──
+// Straight from profile.facts (extract-profile-facts, with the Evolve team's
+// checks applied) — plain, evidenced facts, not the AI's retelling. A team
+// correction/addition is plain text (`corrected` / `added`).
+const WORK_KIND = {
+  full_time: "Full-time",
+  internship: "Internship",
+  freelance: "Freelance",
+  part_time: "Part-time"
+};
+const factText = (x) => x?.corrected || x?.added || "";
+const span = (a, b) => [a, b].filter(Boolean).join(" – ");
+
+function FactRow({ title, sub, meta, note, href }) {
+  const Tag = href ? "a" : "div";
+  return (
+    <Tag
+      {...(href
+        ? { href: withScheme(href), target: "_blank", rel: "noopener noreferrer" }
+        : {})}
+      className={`min-w-0 flex items-start justify-between gap-3 rounded-xl border px-3 py-2.5 ${
+        href
+          ? "border-evolve-yellow/25 bg-evolve-yellow/[0.05] hover:border-evolve-yellow/60"
+          : "border-white/10 bg-white/[0.02]"
+      }`}
+    >
+      <div className="min-w-0">
+        <p className="text-white text-sm font-semibold leading-tight break-words">
+          {title}
+        </p>
+        {sub && (
+          <p className="text-white/55 text-xs mt-0.5 break-words">{sub}</p>
+        )}
+        {note && (
+          <p className="text-white/40 text-[11px] leading-snug mt-1 break-words">
+            {note}
+          </p>
+        )}
+      </div>
+      {meta && (
+        <span className="text-white/40 text-[11px] whitespace-nowrap flex-shrink-0 mt-0.5">
+          {meta}
+        </span>
+      )}
+    </Tag>
+  );
+}
+
+function FactsSections({ facts }) {
+  if (!facts) return null;
+  const list = (k) => (Array.isArray(facts[k]) ? facts[k] : []);
+  const work = list("work");
+  const education = list("education");
+  const projects = list("projects");
+  const clients = list("clients");
+  const certs = list("certifications");
+  const exp = facts.experience;
+  const years = exp
+    ? [
+        exp.full_time_years ? `${exp.full_time_years} yrs full-time` : "",
+        exp.internship_years ? `${exp.internship_years} yrs internship` : "",
+        exp.freelance_years ? `${exp.freelance_years} yrs freelance` : ""
+      ].filter(Boolean)
+    : [];
+
+  return (
+    <>
+      {(facts.personal_statement || facts.location || years.length > 0) && (
+        <ProfileSection title="About">
+          <div className="flex items-start gap-3">
+            {facts.photo && (
+              <img
+                src={facts.photo}
+                alt=""
+                className="w-14 h-14 rounded-full object-cover border border-white/10 flex-shrink-0"
+                onError={(e) => (e.currentTarget.style.display = "none")}
+              />
+            )}
+            <div className="min-w-0 flex flex-col gap-2">
+              {facts.personal_statement && (
+                <p className="text-white/75 text-sm leading-snug break-words">
+                  {facts.personal_statement.length > 420
+                    ? `${facts.personal_statement.slice(0, 420)}…`
+                    : facts.personal_statement}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-1.5">
+                {[facts.location, ...years].filter(Boolean).map((t, i) => (
+                  <span
+                    key={i}
+                    className="text-[11px] font-semibold px-2.5 py-1 rounded-full border border-[#373737] text-white/60"
+                  >
+                    {t}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        </ProfileSection>
+      )}
+
+      {work.length > 0 && (
+        <ProfileSection title="Work experience">
+          <div className="flex flex-col gap-2">
+            {work.map((w, i) =>
+              factText(w) ? (
+                <FactRow key={i} title={factText(w)} />
+              ) : (
+                <FactRow
+                  key={i}
+                  title={w.title || "Role"}
+                  sub={[w.organisation, WORK_KIND[w.kind]].filter(Boolean).join(" · ")}
+                  meta={span(w.start, w.end)}
+                  note={w.summary}
+                />
+              )
+            )}
+          </div>
+        </ProfileSection>
+      )}
+
+      {education.length > 0 && (
+        <ProfileSection title="Education">
+          <div className="flex flex-col gap-2">
+            {education.map((e, i) =>
+              factText(e) ? (
+                <FactRow key={i} title={factText(e)} />
+              ) : (
+                <FactRow
+                  key={i}
+                  title={[e.qualification, e.field].filter(Boolean).join(", ") || "Study"}
+                  sub={e.institution}
+                  meta={span(e.start, e.end)}
+                />
+              )
+            )}
+          </div>
+        </ProfileSection>
+      )}
+
+      {projects.length > 0 && (
+        <ProfileSection title={`Projects (${projects.length})`}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {projects.slice(0, 12).map((p, i) =>
+              factText(p) ? (
+                <FactRow key={i} title={factText(p)} />
+              ) : (
+                <FactRow
+                  key={i}
+                  title={p.name || "Project"}
+                  sub={p.project}
+                  meta={
+                    { client: "Client", employer: "At work", academic_brief: "Academic", personal_concept: "Concept" }[
+                      p.relationship
+                    ]
+                  }
+                  href={p.url || null}
+                />
+              )
+            )}
+          </div>
+        </ProfileSection>
+      )}
+
+      {(clients.length > 0 || certs.length > 0) && (
+        <ProfileSection title="">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {clients.length > 0 && (
+              <div className="flex flex-col gap-2 min-w-0">
+                <p className="text-[#6f6f72] text-[11px] font-bold uppercase tracking-[0.08em] ml-0.5">
+                  Clients &amp; organisations
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {clients.map((c, i) => (
+                    <span
+                      key={i}
+                      title={c.project || ""}
+                      className="text-xs font-semibold px-2.5 py-1 rounded-full border border-evolve-yellow/25 text-white/80"
+                    >
+                      {factText(c) || c.name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {certs.length > 0 && (
+              <div className="flex flex-col gap-2 min-w-0">
+                <p className="text-[#6f6f72] text-[11px] font-bold uppercase tracking-[0.08em] ml-0.5">
+                  Certifications &amp; awards
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  {certs.map((c, i) => (
+                    <p key={i} className="text-white/75 text-xs break-words">
+                      {factText(c) ||
+                        [c.name, c.issuer, c.year].filter(Boolean).join(" · ")}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </ProfileSection>
+      )}
+    </>
+  );
+}
+
 function ProfileSection({ title, first, children }) {
   return (
     <div
@@ -2233,6 +2440,8 @@ export function AIProfileReveal({
           />
         </ProfileSection>
       )}
+
+      <FactsSections facts={profile.facts} />
 
       {timelineEntries.length > 0 && (
         <ProfileSection title="Timeline">
@@ -2826,6 +3035,33 @@ export function ProfileTabPane({ user }) {
       const extractJson = await extractRes.json();
       if (!extractRes.ok)
         throw new Error(extractJson?.error || "extraction failed");
+
+      // pull plain, evidenced facts (work, education, projects, clients…)
+      // from everything scraped — the AI profile is then built on these.
+      // Runs with the person's own session; if it fails, the profile is
+      // still built straight from the scrape, so it never blocks.
+      try {
+        const { data: sess } = await supabase.auth.getSession();
+        const token = sess?.session?.access_token;
+        if (token) {
+          const factsRes = await fetch(
+            `${SUPABASE_URL}/functions/v1/extract-profile-facts`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+                apikey: SUPABASE_ANON_KEY
+              },
+              body: JSON.stringify({ user_id: user.id })
+            }
+          );
+          if (!factsRes.ok)
+            console.warn("profile facts:", (await factsRes.text()).slice(0, 300));
+        }
+      } catch (factsErr) {
+        console.warn("profile facts:", factsErr?.message);
+      }
 
       const analyzeRes = await fetch(
         `${SUPABASE_URL}/functions/v1/analyze-profile-data`,
