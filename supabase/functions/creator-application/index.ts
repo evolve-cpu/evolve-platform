@@ -28,6 +28,7 @@ const BREVO_API_KEY = Deno.env.get("BREVO_API_KEY") ?? "";
 const TEAM_EMAIL =
   Deno.env.get("CREATOR_APPLICATIONS_TEAM_EMAIL") ?? "content@evolvedesign.academy";
 const SENDER = { name: "evolve", email: "noreply@evolvedesign.academy" };
+const SITE = Deno.env.get("SITE_URL") ?? "https://www.evolvedesign.academy";
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -235,9 +236,9 @@ serve(async (req) => {
 
 /* ── platform: join the program ──────────────────────────────────────── */
 const HOSTS: Record<string, RegExp> = {
-  Instagram: /^(?:https?:\/\/)?(?:www\.|m\.)?instagram\.com\/[^\s\/?#][^\s]*$/i,
-  LinkedIn: /^(?:https?:\/\/)?(?:www\.|m\.)?linkedin\.com\/[^\s\/?#][^\s]*$/i,
-  YouTube: /^(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/[^\s\/?#][^\s]*$/i
+  Instagram: /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*instagram\.com\/[^\s\/?#][^\s]*$/i,
+  LinkedIn: /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*linkedin\.com\/[^\s\/?#][^\s]*$/i,
+  YouTube: /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be)\/[^\s\/?#][^\s]*$/i
 };
 
 const table = (rows: [string, string | string[] | number | null][]) => `
@@ -358,7 +359,12 @@ async function submissionNotify(req: Request, body: Record<string, unknown>) {
   const teamHtml = `
     <div style="font-family:Arial,sans-serif;color:#111;max-width:640px">
       <h2 style="margin:0 0 4px">New post sent for approval</h2>
-      <p style="margin:0 0 16px;color:#555">Earn with evolve · approve it in Admin → talent pool &amp; platform</p>
+      <p style="margin:0 0 16px;color:#555">Earn with evolve · decide here, or in Admin → talent pool &amp; platform</p>
+      ${s.review_token ? `<p style="margin:0 0 20px">
+        <a href="${SITE}/earn-review/${s.id}?t=${s.review_token}&amp;d=approve" style="display:inline-block;padding:12px 22px;margin:0 8px 8px 0;border-radius:10px;background:#16a34a;color:#fff;font-weight:bold;text-decoration:none">Approve</a>
+        <a href="${SITE}/earn-review/${s.id}?t=${s.review_token}&amp;d=changes" style="display:inline-block;padding:12px 22px;margin:0 8px 8px 0;border-radius:10px;background:#dc2626;color:#fff;font-weight:bold;text-decoration:none">Needs changes</a>
+        <br /><span style="font-size:12px;color:#777">Each button opens a page to confirm (and add remarks). The creator is emailed your decision.</span>
+      </p>` : ""}
       <table cellpadding="8" style="border-collapse:collapse;width:100%">
         <tr style="border-bottom:1px solid #eee"><td style="width:190px;color:#555"><strong>Creator</strong></td><td>${escapeHtml(name)} (${escapeHtml(me?.email || "")})</td></tr>
         <tr style="border-bottom:1px solid #eee"><td style="color:#555"><strong>Post</strong></td><td>${escapeHtml(label)}</td></tr>

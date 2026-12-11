@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../supabaseClient";
-import { Icon, PageHead, FullPage, Sheet, isLink, withScheme } from "./ui";
+import { Icon, PageHead, FullPage, Sheet, SheetClose, isLink, withScheme } from "./ui";
 import { setDevFlag, useDevFlags } from "./devFlags";
 
 /* Earn with evolve: how it works → join the program (two quick steps,
@@ -153,9 +153,9 @@ function Handbook() {
 
 /* ── joining the program (replaces the old website form) ─────────────── */
 const JOIN_PLATS = [
-  ["Instagram", "https://instagram.com/yourname", "instagram.com/yourname", /^(?:https?:\/\/)?(?:www\.|m\.)?instagram\.com\/[^\s/?#][^\s]*$/i],
-  ["LinkedIn", "https://linkedin.com/in/yourname", "linkedin.com/in/yourname", /^(?:https?:\/\/)?(?:www\.|m\.)?linkedin\.com\/[^\s/?#][^\s]*$/i],
-  ["YouTube", "https://youtube.com/@yourchannel", "youtube.com/@yourchannel", /^(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/[^\s/?#][^\s]*$/i],
+  ["Instagram", "https://instagram.com/yourname", "instagram.com/yourname", /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*instagram\.com\/[^\s/?#][^\s]*$/i],
+  ["LinkedIn", "https://linkedin.com/in/yourname", "linkedin.com/in/yourname", /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*linkedin\.com\/[^\s/?#][^\s]*$/i],
+  ["YouTube", "https://youtube.com/@yourchannel", "youtube.com/@yourchannel", /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be)\/[^\s/?#][^\s]*$/i],
 ];
 const FOLLOWERS = ["Under 500", "500 to 2K", "2K to 10K", "10K to 50K", "50K+"];
 const FREQUENCY = ["Rarely", "Monthly", "Weekly", "A few times a week", "Daily"];
@@ -326,7 +326,7 @@ function JoinForm({ user, desktop, testMode, onBack, onJoined }) {
         ) : (
           <>
             <div className="evx-join-f">
-              <Pick id="evx-fol" label="Roughly how many followers do you have?" options={FOLLOWERS} value={followers} onChange={setFollowers} />
+              <Pick id="evx-fol" label="Roughly how many followers do you have?" hint="(across platforms)" options={FOLLOWERS} value={followers} onChange={setFollowers} />
             </div>
             <div className="evx-join-f">
               <Pick id="evx-freq" label="How often do you post?" options={FREQUENCY} value={freq} onChange={setFreq} />
@@ -486,7 +486,7 @@ export default function EarnView({ user, setUser, onBack, desktop = false }) {
   const [subs, setSubs] = useState(null);
 
   async function loadSubs() {
-    const { data } = await supabase.from("earn_submissions").select("*").eq("user_id", user.id).order("created_at", { ascending: false });
+    const { data } = await supabase.from("earn_submissions").select("id, platform, format, caption, video_url, draft_url, pdf_url, image_urls, status, admin_note, created_at, decided_at").eq("user_id", user.id).order("created_at", { ascending: false });
     setSubs(data || []);
   }
   useEffect(() => {
@@ -733,22 +733,79 @@ export default function EarnView({ user, setUser, onBack, desktop = false }) {
 const STATUS_LABEL = { review: "Under review", approved: "Approved", rejected: "Needs changes" };
 
 function SubmissionCard({ s }) {
+  const [open, setOpen] = useState(false);
   const when = new Date(s.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  const title = `${PLATFORM_LABEL[s.platform] || s.platform} · ${FORMAT_LABEL[s.format] || s.format}`;
+  const links = [
+    ["Video", s.video_url],
+    ["Draft", s.draft_url],
+    ["PDF", s.pdf_url]
+  ].filter(([, v]) => v);
   return (
-    <div className="evx-subcard">
-      <span className="ph">{s.image_urls?.[0] ? <img src={s.image_urls[0]} alt="" /> : (PLATFORM_LABEL[s.platform] || "?")[0]}</span>
-      <span className="tx">
-        <b>
-          {PLATFORM_LABEL[s.platform] || s.platform} · {FORMAT_LABEL[s.format] || s.format}
-        </b>
-        <small>Sent {when}</small>
-        <em>
-          <i className={`evx-dot ${s.status}`} style={{ width: 6, height: 6, flexBasis: 6 }} />
-          {STATUS_LABEL[s.status] || s.status}
-        </em>
-        {s.admin_note && <small>{s.admin_note}</small>}
-      </span>
-    </div>
+    <>
+      <button type="button" className="evx-subcard" onClick={() => setOpen(true)} aria-label={`Open ${title}`}>
+        <span className="ph">{s.image_urls?.[0] ? <img src={s.image_urls[0]} alt="" /> : (PLATFORM_LABEL[s.platform] || "?")[0]}</span>
+        <span className="tx">
+          <b>{title}</b>
+          <small>Sent {when}</small>
+          <em>
+            <i className={`evx-dot ${s.status}`} style={{ width: 6, height: 6, flexBasis: 6 }} />
+            {STATUS_LABEL[s.status] || s.status}
+          </em>
+        </span>
+        <Icon.chev className="go" />
+      </button>
+      {open && (
+        <Sheet onClose={() => setOpen(false)} label={title} className="evx-subview">
+          <SheetClose onClick={() => setOpen(false)} />
+          <p className="k">Your submission</p>
+          <h2>{title}</h2>
+          <p className="meta">
+            <em className={`st ${s.status}`}>
+              <i />
+              {STATUS_LABEL[s.status] || s.status}
+            </em>
+            Sent {when}
+          </p>
+          {s.admin_note && (
+            <div className="sec">
+              <small>{s.status === "approved" ? "Note from evolve" : "What to change"}</small>
+              <p className="note">{s.admin_note}</p>
+            </div>
+          )}
+          {s.image_urls?.length > 0 && (
+            <div className="sec">
+              <small>Images</small>
+              <div className="imgs">
+                {s.image_urls.map((u, i) => (
+                  <a key={u} href={u} target="_blank" rel="noopener noreferrer">
+                    <img src={u} alt={`Image ${i + 1}`} />
+                    <b>{i + 1}</b>
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+          {links.map(([k, v]) => (
+            <div key={k} className="sec">
+              <small>{k}</small>
+              <a href={v} target="_blank" rel="noopener noreferrer">
+                {v}
+              </a>
+            </div>
+          ))}
+          {s.caption && (
+            <div className="sec">
+              <small>Caption or post text</small>
+              <p className="cap">{s.caption}</p>
+            </div>
+          )}
+          <button type="button" className="evx-btn wide" style={{ marginTop: 8 }} onClick={() => setOpen(false)}>
+            Done
+          </button>
+        </Sheet>
+      )}
+    </>
   );
 }
 

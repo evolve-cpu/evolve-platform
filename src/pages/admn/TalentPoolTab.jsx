@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { supabaseAdmin } from "../../supabaseAdminClient";
+import { supabaseAdmin, callAdminApi } from "../../supabaseAdminClient";
 import { AI_PROFILE_SETTING, setAppSettingLocally } from "../../lib/appSettings";
 
 /* Admin → "talent pool & platform" (platform_redesign_talent_pool.sql):
@@ -311,10 +311,8 @@ function EarnSubmissions() {
   async function decide(id, status, adminNote = null) {
     setBusy(id);
     setMsg("");
-    const { error } = await supabaseAdmin
-      .from("earn_submissions")
-      .update({ status, admin_note: adminNote, decided_at: status === "review" ? null : new Date().toISOString() })
-      .eq("id", id);
+    // goes through api/_earnReview.js so the creator is emailed the outcome
+    const { error } = await callAdminApi({ op: "earn_decide", id, decision: status, note: adminNote });
     setBusy(null);
     if (error) return setMsg(error.message);
     setNoteFor(null);
@@ -331,7 +329,7 @@ function EarnSubmissions() {
     <section className="rounded-2xl p-5" style={card}>
       <h2 className="text-white font-bold text-base mb-1">Earn with evolve submissions</h2>
       <p className="text-xs mb-4" style={label}>
-        Posts sent in from the app for approval. The user sees the status and your note.
+        Posts sent in from the app for approval. The creator is emailed your decision and note. You can also decide straight from the content@ email.
       </p>
       <Filter value={filter} onChange={setFilter} labels={EARN_LABEL} counts={counts} />
       {msg && <p className="text-xs text-red-400 mb-3">{msg}</p>}

@@ -56,6 +56,7 @@ import { buildWeeklyReports, postWeeklyReportToDiscord } from "./_platformDiscor
 import { buildJourneyReport, buildUserJourney } from "./_platformJourneys.js";
 import { buildUserAnalytics } from "./_platformUsers.js";
 import { voiceReview } from "./_voiceReview.js";
+import { decideSubmission, earnReviewPublic } from "./_earnReview.js";
 import { buildSuccessMetrics } from "./_successMetrics.js";
 import { buildPaymentsReport } from "./_payments.js";
 import { issueCoupons, deleteCoupon, couponForUser, redeemCoupon } from "./_typetoberCoupons.js";
@@ -294,6 +295,9 @@ export async function handleAdmin(body, req) {
     return { exists: !!data };
   }
   if (op === "anant_staff_login") return anantStaffLogin(db, body.email);
+  // Earn with evolve: the Approve / Needs changes page linked from the
+  // content@ email — gated by the submission's secret review token
+  if (op === "earn_review") return earnReviewPublic(db, body, HttpError);
 
   // everything else needs a signed-in user
   const user = await callerFrom(db, req);
@@ -372,6 +376,10 @@ export async function handleAdmin(body, req) {
   if (!ADMIN_ROLES.includes(who.role)) throw new HttpError(403, "not an admin");
 
   if (op === "query") return runQuery(db, who, body);
+  if (op === "earn_decide") {
+    if (who.role !== "evolve") throw new HttpError(403, "Evolve admins only");
+    return decideSubmission(db, String(body.id || ""), body.decision, body.note, HttpError);
+  }
   if (op === "storage") return runStorage(db, who, body);
   if (op === "gemini") return runGemini(body);
   if (op === "voice_review") {
