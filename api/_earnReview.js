@@ -50,27 +50,36 @@ export async function decideSubmission(db, id, decision, note, HttpError) {
     if (me.email) {
       const first = firstNameOf(me.name, me.email);
       const approved = decision === "approved";
+      const button = (text) => `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 16px"><tr><td style="background:#FFD007;border-radius:12px">
+          <a href="${SITE}/app/earn" style="display:inline-block;padding:14px 26px;font-family:Inter,Helvetica,Arial,sans-serif;font-size:15px;font-weight:700;color:#161616;text-decoration:none">${text}</a>
+        </td></tr></table>`;
+      // remarks typed by the team, in their own box
+      const remarks = (heading) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px"><tr><td style="padding:16px 18px;background:#2a2a2d;border-radius:12px;font-family:Inter,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;color:#ffffff">
+          <span style="display:block;margin-bottom:4px;font-size:12px;color:#9a9a9a">${heading}</span>${esc(clean).replace(/\n/g, "<br>")}
+        </td></tr></table>`;
       const paragraphs = approved
         ? [
             `Hi ${esc(first)},`,
-            `Good news: your post (<b>${esc(label(s))}</b>) is approved.`,
+            `Good news: your post <b>${esc(label(s))}</b> is approved.`,
+            ...(clean ? [remarks("A note from us")] : []),
             "Post it within 30 days and tag evolve. Your reward lands within 7 days of approval.",
-            ...(clean ? [`A note from us: ${esc(clean)}`] : []),
-            `You can see it any time under <b>Earn → Status</b> on <a href="${SITE}/app/earn" style="color:#FFD007">the platform</a>.`
+            button("Open Earn")
           ]
         : [
             `Hi ${esc(first)},`,
-            `Thanks for sending your post (<b>${esc(label(s))}</b>). Before it’s ready, we’d like a few changes:`,
-            `<span style="display:block;padding:14px 16px;border-radius:12px;background:#2a2a2d;white-space:pre-line">${esc(clean)}</span>`,
-            `Make the changes and send it again from <b>Earn → Upload</b> on <a href="${SITE}/app/earn" style="color:#FFD007">the platform</a>. Questions? Just reply to this email.`
+            `Thanks for sending your post <b>${esc(label(s))}</b>. Before it’s ready, we’d like a few changes.`,
+            remarks("What to change"),
+            "Make the changes and send it again from the Earn tab. Questions? Just reply to this email.",
+            button("Send it again")
           ];
       try {
         await sendEmail({
           from: "noreply@evolvedesign.academy",
           fromName: "Team evolve",
           to: me.email,
+          replyTo: "content@evolvedesign.academy",
           subject: approved ? "Your post is approved 🎉" : "A few changes to your post",
-          html: emailLayout({ title: approved ? "Your post is approved" : "A few changes needed", preheader: label(s), paragraphs })
+          html: emailLayout({ title: approved ? "Post approved!" : "Changes needed", preheader: label(s), paragraphs })
         });
       } catch (err) {
         console.error("earn decision email failed:", err.message);

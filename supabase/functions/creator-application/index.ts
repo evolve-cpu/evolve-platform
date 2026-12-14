@@ -234,24 +234,84 @@ serve(async (req) => {
   return json({ ok: true });
 });
 
+/* ── email look ──────────────────────────────────────────────────────────
+   Same design as the welcome / account-deleted emails: a copy of
+   emailLayout() in api/_lifecycleEmails.js (that one runs on Vercel, so it
+   can't be imported here). Keep the two in step. Titles are images because
+   Gmail ignores web fonts; they live in public/images/email/. */
+const HEADING_FONT = "'Bricolage Grotesque','Arial Black',Helvetica,Arial,sans-serif";
+const BODY_FONT = "Inter,Helvetica,Arial,sans-serif";
+const HEADINGS: Record<string, [string, number, number]> = {
+  "You're in!": ["youre-in.png", 117, 37],
+  "New creator joined": ["creator-joined.png", 247, 36],
+  "We’ve got your post": ["post-received.png", 257, 36],
+  "New post to review": ["post-to-review.png", 250, 36]
+};
+
+function heading(title: string) {
+  const style = `font-family:${HEADING_FONT};font-size:28px;line-height:1.15;font-weight:800;letter-spacing:-0.03em;color:#DF0586`;
+  const img = HEADINGS[title];
+  if (!img) return `<h1 style="margin:0;${style}">${escapeHtml(title)}</h1>`;
+  const [file, w, h] = img;
+  return `<img src="${SITE}/images/email/${file}" width="${w}" height="${h}" alt="${escapeHtml(title)}" style="display:block;border:0;width:${w}px;height:${h}px;${style}">`;
+}
+
+// blocks that start with "<table" go in as they are, the rest become paragraphs
+function emailLayout({ title, preheader, blocks, signOff = true }: { title: string; preheader: string; blocks: string[]; signOff?: boolean }) {
+  return `<!doctype html>
+<html><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light"><meta name="supported-color-schemes" content="dark light">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+</head>
+<body style="margin:0;padding:0;background:#ffffff">
+<span style="display:none!important;visibility:hidden;opacity:0;color:transparent;height:0;width:0;overflow:hidden;mso-hide:all">${escapeHtml(preheader)}</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;padding:32px 16px">
+  <tr><td align="center">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:522px;background:#161616;border-radius:24px;overflow:hidden">
+      <tr><td style="background:#FFD007;padding:40px 44px 38px;border-radius:24px 24px 0 0">
+        ${heading(title)}
+      </td></tr>
+      <tr><td style="padding:36px 44px 32px;font-family:${BODY_FONT};color:#ffffff">
+        ${blocks.map((b) => (b.startsWith("<table") ? b : `<p style="margin:0 0 20px;font-size:15px;line-height:1.55;color:#ffffff">${b}</p>`)).join("\n        ")}
+        ${signOff ? `<p style="margin:36px 0 0;font-size:15px;line-height:1.55;color:#ffffff">Team evolve</p>` : ""}
+      </td></tr>
+      <tr><td style="padding:0 30px"><div style="height:1px;line-height:1px;font-size:0;background:#4a4a4a">&nbsp;</div></td></tr>
+      <tr><td style="padding:32px 44px 40px">
+        <a href="${SITE}" style="text-decoration:none"><img src="${SITE}/images/evolve-email-logo.png" width="128" height="52" alt="evolve, be remarkable" style="display:block;border:0;width:128px;height:auto"></a>
+      </td></tr>
+    </table>
+  </td></tr>
+</table>
+</body></html>`;
+}
+
+const button = (href: string, text: string, bg = "#FFD007", color = "#161616") =>
+  `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 16px"><tr><td style="background:${bg};border-radius:12px">
+          <a href="${escapeHtml(href)}" style="display:inline-block;padding:14px 26px;font-family:${BODY_FONT};font-size:15px;font-weight:700;color:${color};text-decoration:none">${escapeHtml(text)}</a>
+        </td></tr></table>`;
+
+const link = (u: string | null) =>
+  u ? `<a href="${escapeHtml(u)}" style="color:#FFD007;word-break:break-all">${escapeHtml(u)}</a>` : "";
+
+// label over value, one per line; values are already-safe HTML, empty ones are left out
+const details = (rows: [string, string][]) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px">
+    ${rows
+      .filter(([, v]) => v && v !== "—")
+      .map(
+        ([k, v]) => `<tr><td style="padding:12px 0;border-bottom:1px solid #333333;font-family:${BODY_FONT};font-size:15px;line-height:1.5;color:#ffffff;word-break:break-word">
+          <span style="display:block;margin-bottom:3px;font-size:12px;color:#9a9a9a">${escapeHtml(k)}</span>${v}
+        </td></tr>`
+      )
+      .join("")}
+  </table>`;
+
 /* ── platform: join the program ──────────────────────────────────────── */
 const HOSTS: Record<string, RegExp> = {
   Instagram: /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*instagram\.com\/[^\s\/?#][^\s]*$/i,
   LinkedIn: /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*linkedin\.com\/[^\s\/?#][^\s]*$/i,
   YouTube: /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be)\/[^\s\/?#][^\s]*$/i
 };
-
-const table = (rows: [string, string | string[] | number | null][]) => `
-  <table cellpadding="8" style="border-collapse:collapse;width:100%">
-    ${rows
-      .map(
-        ([k, v]) => `<tr style="border-bottom:1px solid #eee">
-          <td style="vertical-align:top;width:190px;color:#555"><strong>${k}</strong></td>
-          <td style="vertical-align:top">${fmt(v)}</td>
-        </tr>`
-      )
-      .join("")}
-  </table>`;
 
 async function profileOf(id: string) {
   const { data } = await supabase.from("profiles").select("name, email, username").eq("id", id).maybeSingle();
@@ -305,36 +365,42 @@ async function platformJoin(req: Request, body: Record<string, unknown>) {
   if (pErr) console.error("earn_joined_at update failed:", pErr.message);
   if (dbError && pErr) return json({ error: "could not join, please try again" }, 500);
 
-  const teamHtml = `
-    <div style="font-family:Arial,sans-serif;color:#111;max-width:640px">
-      <h2 style="margin:0 0 4px">New creator joined the program</h2>
-      <p style="margin:0 0 16px;color:#555">Earn with evolve · from the platform · ${new Date().toUTCString()}</p>
-      ${table([
-        ["Name", name],
-        ["Email", me.email],
-        ["Profile", me.username ? `https://evolvedesign.academy/profile/${me.username}` : null],
-        ["Active on", profile_links],
-        ["Followers (approx.)", followers],
-        ["Posting frequency", posting_frequency],
-        ["Enjoys creating", content_types],
+  const teamHtml = emailLayout({
+    title: "New creator joined",
+    preheader: `${name} joined Earn with evolve`,
+    signOff: false,
+    blocks: [
+      `<b>${escapeHtml(name)}</b> just joined the creator program from the platform.`,
+      details([
+        ["Name", fmt(name)],
+        ["Email", link(`mailto:${me.email}`).replace(">mailto:", ">")],
+        ["Profile", me.username ? link(`${SITE}/profile/${encodeURIComponent(me.username)}`) : ""],
+        ["Active on", fmt(profile_links)],
+        ["Followers across platforms (approx.)", fmt(followers)],
+        ["Posting frequency", fmt(posting_frequency)],
+        ["Enjoys creating", fmt(content_types)],
         ["18+ and own work", "Confirmed"]
-      ])}
-    </div>`;
+      ])
+    ]
+  });
   try {
     await sendBrevo(TEAM_EMAIL, `Creator joined — ${name}`, teamHtml, me.email);
   } catch (err) {
     console.error("team email failed:", (err as Error).message);
   }
 
-  const first = escapeHtml(name.split(/\s+/)[0]);
-  const userHtml = `
-    <div style="font-family:Arial,sans-serif;color:#111;max-width:560px;line-height:1.55">
-      <p>Hi ${first},</p>
-      <p>You're in the <strong>evolve creator program</strong>.</p>
-      <p>Here's how it works: use evolve (a session, a review, mentorship or a challenge), then send us your post from the <strong>Earn</strong> tab on the platform before you publish it. We review every post within 7 days. Once it's approved, post it within 30 days and tag evolve, and your reward lands within 7 days.</p>
-      <p>Honest beats polished, and it doesn't have to be positive. Questions? Just reply to this email.</p>
-      <p style="margin-top:24px">— team evolve</p>
-    </div>`;
+  const first = escapeHtml(name.charAt(0).toUpperCase() + name.slice(1).split(/\s+/)[0]);
+  const userHtml = emailLayout({
+    title: "You're in!",
+    preheader: "Welcome to the evolve creator program.",
+    blocks: [
+      `Hi ${first},`,
+      "You’re in the <b>evolve creator program</b>. Here’s how it works:",
+      "<b>1. Use evolve.</b> Try a session, a review, mentorship or a challenge.<br><b>2. Send us your post</b> from the Earn tab before you publish it. We review it within 7 days.<br><b>3. Post it</b> within 30 days of approval and tag evolve.<br><b>4. Get rewarded</b> within 7 days of approval.",
+      "Honest beats polished, and it doesn’t have to be positive. Questions? Just reply to this email.",
+      button(`${SITE}/app/earn`, "Send your first post")
+    ]
+  });
   try {
     await sendBrevo(me.email, "You're in the evolve creator program", userHtml, TEAM_EMAIL);
   } catch (err) {
@@ -355,26 +421,31 @@ async function submissionNotify(req: Request, body: Record<string, unknown>) {
   const name = me?.name || me?.email?.split("@")[0] || "A creator";
   const label = `${str(body.platform_label, 60) || s.platform} · ${str(body.format_label, 80) || s.format}`;
 
-  const links = (u: string | null) => (u ? `<a href="${escapeHtml(u)}">${escapeHtml(u)}</a>` : "—");
-  const teamHtml = `
-    <div style="font-family:Arial,sans-serif;color:#111;max-width:640px">
-      <h2 style="margin:0 0 4px">New post sent for approval</h2>
-      <p style="margin:0 0 16px;color:#555">Earn with evolve · decide here, or in Admin → talent pool &amp; platform</p>
-      ${s.review_token ? `<p style="margin:0 0 20px">
-        <a href="${SITE}/earn-review/${s.id}?t=${s.review_token}&amp;d=approve" style="display:inline-block;padding:12px 22px;margin:0 8px 8px 0;border-radius:10px;background:#16a34a;color:#fff;font-weight:bold;text-decoration:none">Approve</a>
-        <a href="${SITE}/earn-review/${s.id}?t=${s.review_token}&amp;d=changes" style="display:inline-block;padding:12px 22px;margin:0 8px 8px 0;border-radius:10px;background:#dc2626;color:#fff;font-weight:bold;text-decoration:none">Needs changes</a>
-        <br /><span style="font-size:12px;color:#777">Each button opens a page to confirm (and add remarks). The creator is emailed your decision.</span>
-      </p>` : ""}
-      <table cellpadding="8" style="border-collapse:collapse;width:100%">
-        <tr style="border-bottom:1px solid #eee"><td style="width:190px;color:#555"><strong>Creator</strong></td><td>${escapeHtml(name)} (${escapeHtml(me?.email || "")})</td></tr>
-        <tr style="border-bottom:1px solid #eee"><td style="color:#555"><strong>Post</strong></td><td>${escapeHtml(label)}</td></tr>
-        <tr style="border-bottom:1px solid #eee"><td style="color:#555"><strong>Caption</strong></td><td>${fmt(s.caption)}</td></tr>
-        <tr style="border-bottom:1px solid #eee"><td style="color:#555"><strong>Video</strong></td><td>${links(s.video_url)}</td></tr>
-        <tr style="border-bottom:1px solid #eee"><td style="color:#555"><strong>Draft</strong></td><td>${links(s.draft_url)}</td></tr>
-        <tr style="border-bottom:1px solid #eee"><td style="color:#555"><strong>PDF</strong></td><td>${links(s.pdf_url)}</td></tr>
-        <tr><td style="vertical-align:top;color:#555"><strong>Images</strong></td><td>${(s.image_urls || []).map((u: string) => links(u)).join("<br />") || "—"}</td></tr>
-      </table>
-    </div>`;
+  const reviewUrl = `${SITE}/earn-review/${s.id}?t=${s.review_token}`;
+  const teamHtml = emailLayout({
+    title: "New post to review",
+    preheader: `${name} · ${label}`,
+    signOff: false,
+    blocks: [
+      `<b>${escapeHtml(name)}</b> sent a post for approval.`,
+      details([
+        ["Creator", `${escapeHtml(name)}${me?.email ? ` (${escapeHtml(me.email)})` : ""}`],
+        ["Post", escapeHtml(label)],
+        ["Caption or post text", fmt(s.caption)],
+        ["Video", link(s.video_url)],
+        ["Draft", link(s.draft_url)],
+        ["PDF", link(s.pdf_url)],
+        ["Images", (s.image_urls || []).map((u: string, i: number) => `<a href="${escapeHtml(u)}" style="color:#FFD007">Image ${i + 1}</a>`).join(" · ")]
+      ]),
+      ...(s.review_token
+        ? [
+            button(`${reviewUrl}&d=approve`, "Approve"),
+            button(`${reviewUrl}&d=changes`, "Needs changes", "#DF0586", "#ffffff"),
+            `<span style="font-size:13px;color:#9a9a9a">Each button opens a page to confirm and add remarks. The creator is emailed your decision.</span>`
+          ]
+        : ["Review it in Admin → talent pool &amp; platform."])
+    ]
+  });
   try {
     await sendBrevo(TEAM_EMAIL, `Post for approval — ${name} (${label})`, teamHtml, me?.email || undefined);
   } catch (err) {
@@ -382,14 +453,17 @@ async function submissionNotify(req: Request, body: Record<string, unknown>) {
   }
 
   if (me?.email) {
-    const first = escapeHtml(name.split(/\s+/)[0]);
-    const userHtml = `
-      <div style="font-family:Arial,sans-serif;color:#111;max-width:560px;line-height:1.55">
-        <p>Hi ${first},</p>
-        <p>We've got your post for approval (<strong>${escapeHtml(label)}</strong>).</p>
-        <p>We'll review it within 7 days and let you know. You can check on it any time under <strong>Earn → Status</strong> on the platform. Once it's approved, post it within 30 days and tag evolve.</p>
-        <p style="margin-top:24px">— team evolve</p>
-      </div>`;
+    const first = escapeHtml(name.charAt(0).toUpperCase() + name.slice(1).split(/\s+/)[0]);
+    const userHtml = emailLayout({
+      title: "We’ve got your post",
+      preheader: "We’ll review it within 7 days.",
+      blocks: [
+        `Hi ${first},`,
+        `We’ve got your post for approval: <b>${escapeHtml(label)}</b>.`,
+        "We’ll review it within 7 days and email you either way. Please hold off on posting until it’s approved. After that, you have 30 days to post it and tag evolve.",
+        button(`${SITE}/app/earn`, "Check its status")
+      ]
+    });
     try {
       await sendBrevo(me.email, "We've got your post for approval", userHtml, TEAM_EMAIL);
     } catch (err) {

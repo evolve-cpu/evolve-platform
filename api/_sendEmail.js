@@ -3,7 +3,7 @@
  * Tries Resend first (RESEND_API_KEY), falls back to Brevo (BREVO_API_KEY).
  * Returns { ok: true } or throws an Error.
  */
-export async function sendEmail({ from, fromName, to, subject, html }) {
+export async function sendEmail({ from, fromName, to, subject, html, replyTo }) {
   const resendKey = process.env.RESEND_API_KEY;
   const brevoKey  = process.env.BREVO_API_KEY;
 
@@ -18,6 +18,7 @@ export async function sendEmail({ from, fromName, to, subject, html }) {
       body: JSON.stringify({
         sender: { name: fromName, email: from },
         to: Array.isArray(to) ? to.map(e => (typeof e === "string" ? { email: e } : e)) : [{ email: to }],
+        ...(replyTo ? { replyTo: { email: replyTo } } : {}),
         subject,
         htmlContent: html
       })
@@ -39,6 +40,7 @@ export async function sendEmail({ from, fromName, to, subject, html }) {
     body: JSON.stringify({
       from: `${fromName} <${from}>`,
       to: Array.isArray(to) ? to : [to],
+      ...(replyTo ? { reply_to: replyTo } : {}),
       subject,
       html
     })

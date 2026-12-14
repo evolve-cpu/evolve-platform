@@ -39,7 +39,9 @@ const BODY_FONT = "Inter,Helvetica,Arial,sans-serif";
 const HEADINGS = {
   "Welcome to evolve!": ["welcome.png", 250, 37],
   "Sorry to see you go": ["sorry.png", 247, 37],
-  "You're in!": ["youre-in.png", 117, 37]
+  "You're in!": ["youre-in.png", 117, 37],
+  "Post approved!": ["post-approved.png", 197, 36],
+  "Changes needed": ["post-changes.png", 217, 36]
 };
 
 function heading(title) {
