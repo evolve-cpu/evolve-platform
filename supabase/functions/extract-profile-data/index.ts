@@ -280,36 +280,45 @@ const CONTACT_SOCIAL_PLATFORMS: Array<[RegExp, string]> = [
   [/(^|\.)topmate\.io$/, "Topmate"],
 ];
 
-type ContactLinks = { emails: string[]; phones: string[]; socials: Array<{ platform: string; url: string }> };
+// shown = the link is on the rendered page (a button/icon/text a visitor sees);
+// false = only in the page code (hidden, or a template/builder credit)
+type ContactLinks = { emails: string[]; phones: string[]; socials: Array<{ platform: string; url: string; shown: boolean }> };
 
 // visible = rendered text/markdown (plain emails count); html = raw page code
 // (only explicit mailto:/tel:/hrefs count — avoids picking up random strings)
 function harvestContacts(visible: string[], html: string[]): ContactLinks {
   const emails = new Set<string>();
   const phones = new Set<string>();
-  const socials = new Map<string, { platform: string; url: string }>();
+  const socials = new Map<string, { platform: string; url: string; shown: boolean }>();
   const addEmail = (raw: string) => {
     const e = decodeURIComponent(raw).trim().toLowerCase().replace(/[.,;:]+$/, "");
     if (/^[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}$/.test(e) && !/\.(png|jpe?g|gif|webp|svg|avif)$/.test(e)) emails.add(e);
+  };
+  const addSocial = (raw: string, shown: boolean) => {
+    try {
+      const u = new URL(raw.replace(/&amp;/g, "&").replace(/[.,;:!?]+$/, ""));
+      const host = u.hostname.replace(/^www\./, "");
+      const hit = CONTACT_SOCIAL_PLATFORMS.find(([re]) => re.test(host));
+      // skip bare homepages and share/embed buttons — only real profile links
+      if (!hit || u.pathname === "/" || /\/(share|sharer|intent|embed|plugins|dialog)\b/i.test(u.pathname)) return;
+      u.hash = "";
+      u.search = "";
+      const key = u.href.replace(/\/$/, "").toLowerCase();
+      const had = socials.get(key);
+      if (!had) socials.set(key, { platform: hit[1], url: u.href, shown });
+      else if (shown) had.shown = true;
+    } catch { /* not a URL */ }
   };
   for (const s of [...visible, ...html]) {
     if (!s) continue;
     for (const m of s.matchAll(/mailto:([^"'?)\s<>\\]+)/gi)) addEmail(m[1]);
     for (const m of s.matchAll(/tel:([+\d][\d\s().-]{6,20})/gi)) phones.add(m[1].trim().replace(/[^\d]+$/, ""));
-    for (const m of s.matchAll(/https?:\/\/[^\s"'<>()\\]+/gi)) {
-      try {
-        const u = new URL(m[0].replace(/[.,;:!?]+$/, ""));
-        const host = u.hostname.replace(/^www\./, "");
-        const hit = CONTACT_SOCIAL_PLATFORMS.find(([re]) => re.test(host));
-        // skip bare homepages and share/embed buttons — only real profile links
-        if (!hit || u.pathname === "/" || /\/(share|sharer|intent|embed|plugins|dialog)\b/i.test(u.pathname)) continue;
-        u.hash = "";
-        u.search = "";
-        const key = u.href.replace(/\/$/, "").toLowerCase();
-        if (!socials.has(key)) socials.set(key, { platform: hit[1], url: u.href });
-      } catch { /* not a URL */ }
-    }
   }
+  // social links: from the rendered page (what a visitor sees), and from real
+  // <a href> links in the code (icon-only buttons). Never from scripts/JSON —
+  // that's where template authors' and site builders' own links live.
+  for (const s of visible) for (const m of (s || "").matchAll(/https?:\/\/[^\s"'<>()\\]+/gi)) addSocial(m[0], true);
+  for (const s of html) for (const m of (s || "").matchAll(/<a\b[^>]*?\shref\s*=\s*["'](https?:\/\/[^"']+)["']/gi)) addSocial(m[1], false);
   for (const s of visible) {
     for (const m of (s || "").matchAll(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi)) addEmail(m[0]);
   }

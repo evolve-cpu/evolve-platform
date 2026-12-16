@@ -169,6 +169,25 @@ function portfolioType(p) {
 
 const fmtDate = (d) => (d ? new Date(d).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "—");
+// same maths as the cohort accuracy box: ✓ / (✓ + ✗ wrong + missed) for one facts run
+function runAccuracy(checks, factsId) {
+  const mine = (checks || []).filter((c) => c.facts_id === factsId);
+  const correct = mine.filter((c) => c.verdict === "correct").length;
+  const wrong = mine.filter((c) => c.verdict === "wrong").length;
+  return { correct, wrong, missing: mine.length - correct - wrong, total: mine.length };
+}
+const accColor = (a) => (!a.total ? "#555" : a.correct / a.total >= 0.8 ? GR : a.correct / a.total >= 0.5 ? Y : RED);
+function AccuracyCell({ acc }) {
+  if (!acc.total) return <span style={{ color: "#555" }}>—</span>;
+  return (
+    <span title={`${acc.correct} ✓ · ${acc.wrong} ✗ wrong · ${acc.missing} missed`}>
+      <b style={{ color: accColor(acc) }}>{pct(acc.correct, acc.total)}</b>
+      <span className="ml-1 text-[10px]" style={{ color: "#555" }}>
+        {acc.correct}✓ {acc.wrong}✗ {acc.missing}+
+      </span>
+    </span>
+  );
+}
 const box = { background: "#0d0d0d", border: "1px solid #1e1e1e" };
 const inputStyle = { background: "#111", border: "1px solid #2a2a2a", color: "#fff" };
 const btn = (color, active) => ({
@@ -272,6 +291,85 @@ function CheckCell({ row, check, onSave, onClear }) {
 }
 
 /* ── one user's facts, as a documented table ── */
+// "Page image 14" / "Photo candidate 2" etc. → a link that opens that exact
+// picture (the facts run saves which image each label was), so a fact read
+// from an image can be checked. Older runs don't have the list: re-extract.
+const IMG_TOKEN = /(Page image|Photo candidate) \d+\b/i;
+function SourceCell({ source, images }) {
+  if (!source) return "—";
+  const tok = source.match(IMG_TOKEN)?.[0]?.toLowerCase();
+  const img = (images || []).find((im) =>
+    tok ? im.label.match(IMG_TOKEN)?.[0]?.toLowerCase() === tok : im.label === source
+  );
+  if (!img) return source;
+  return (
+    <a href={img.url} target="_blank" rel="noopener noreferrer" className="underline" style={{ color: "#6aa9ff" }} title={img.url}>
+      {source} ↗
+    </a>
+  );
+}
+
+// Older facts runs didn't save which picture each label was. The labels are
+// numbered from the saved scrape the same way the facts function does it
+// (pageImages / photoCandidates there), so the list can be rebuilt from it —
+// correct as long as the person wasn't re-scraped after this facts run.
+function smallImageUrl(u) {
+  if (u.hostname.endsWith("framerusercontent.com")) {
+    u.searchParams.delete("width");
+    u.searchParams.delete("height");
+    u.searchParams.set("scale-down-to", "1024");
+  } else if (u.hostname.endsWith("squarespace-cdn.com")) {
+    u.searchParams.set("format", "1000w");
+  } else if (u.hostname.endsWith("cdn.myportfolio.com") || u.hostname.endsWith("mir-s3-cdn-cf.behance.net")) {
+    // already web-sized
+  } else if (u.hostname.endsWith("cloudinary.com") && u.pathname.includes("/upload/") && !/\/upload\/[^/]*w_\d+/.test(u.pathname)) {
+    u.pathname = u.pathname.replace("/upload/", "/upload/w_1000,c_limit/");
+  }
+  return u;
+}
+function imagesFromScrape(extracted) {
+  const seen = new Set();
+  const perPage = [];
+  for (const p of extracted?.portfolio?.pages ?? []) {
+    const imgs = [];
+    for (const m of (p.text ?? "").matchAll(/!\[[^\]]*\]\(([^)\s]+)/g)) {
+      let u;
+      try {
+        u = new URL(m[1], p.url);
+      } catch {
+        continue;
+      }
+      if (!/^https?:$/.test(u.protocol) || /\.(svg|gif|ico)(\?|$)/i.test(u.pathname) || /(logo|icon|favicon|sprite|arrow|badge)/i.test(u.pathname)) continue;
+      const w = Number(u.searchParams.get("width") || u.searchParams.get("w") || 0);
+      const h = Number(u.searchParams.get("height") || u.searchParams.get("h") || 0);
+      if ((w && w < 300) || (h && h < 300)) continue;
+      const key = u.origin + u.pathname;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      imgs.push(smallImageUrl(u).href);
+    }
+    if (imgs.length) perPage.push({ page: p.url ?? "", imgs, rank: /\/(about|about-me|me|bio|profile|resume|cv|contact|info)(\/|\.html?)?(\?|#|$)/i.test(p.url ?? "") ? 0 : perPage.length === 0 ? 1 : 2 });
+  }
+  perPage.sort((a, b) => a.rank - b.rank);
+  const out = [];
+  for (const pg of perPage.filter((x) => x.rank < 2)) for (const url of pg.imgs.splice(0, 4)) out.push({ url, page: pg.page });
+  for (let round = 0; out.length < 24 && perPage.some((x) => x.imgs.length > round); round++) {
+    for (const pg of perPage) {
+      if (out.length >= 24) break;
+      if (pg.imgs[round]) out.push({ url: pg.imgs[round], page: pg.page });
+    }
+  }
+  const site = extracted?.portfolio?.photo_candidates ?? [];
+  const platform = (extracted?.outlinks ?? [])
+    .filter((o) => o.profile?.photo_url && o.profile.name_match !== false)
+    .map((o) => ({ url: o.profile.photo_url }));
+  const photos = [...site.slice(0, 1), ...platform, ...site.slice(1)];
+  return [
+    ...out.slice(0, 24).map((p, i) => ({ label: `Page image ${i + 1}`, url: p.url })),
+    ...photos.map((p, i) => ({ label: `Photo candidate ${i + 1}`, url: p.url }))
+  ];
+}
+
 function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerating, phase, error, onCheckSaved, reviewerEmail, onBuildAI, onViewAI }) {
   const sections = useMemo(() => buildRows(factsRow?.facts), [factsRow]);
   const byPath = useMemo(() => Object.fromEntries(checks.map((c) => [c.fact_path, c])), [checks]);
@@ -280,6 +378,16 @@ function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerat
   const total = sections.flatMap((s) => s.rows).filter((r) => r.path).length;
   const done = sections.flatMap((s) => s.rows).filter((r) => r.path && byPath[r.path]).length;
   const src = factsRow?.sources || {};
+  const [scrapeImages, setScrapeImages] = useState(null);
+  useEffect(() => {
+    if (src.images || !person?.id) return;
+    supabaseAdmin
+      .from("profiles")
+      .select("extracted_profile")
+      .eq("id", person.id)
+      .single()
+      .then(({ data }) => setScrapeImages(imagesFromScrape(data?.extracted_profile)));
+  }, [person?.id, src.images]);
 
   async function save(path, patch) {
     setErr("");
@@ -351,6 +459,7 @@ function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerat
         {error && !regenerating && <span className="text-xs" style={{ color: RED }}>{error}</span>}
         <span className="text-xs ml-auto" style={{ color: MUTED }}>
           checked <b style={{ color: "#fff" }}>{done}</b> / {total}
+          <span className="ml-3">accuracy <AccuracyCell acc={runAccuracy(checks, factsRow?.id)} /></span>
         </span>
       </div>
 
@@ -534,7 +643,7 @@ function FactsDetail({ person, factsRow, checks, onBack, onRegenerate, regenerat
                       )}
                     </td>
                     <td className="px-3 py-2 align-top max-w-[160px] break-words" style={{ color: "#888" }}>
-                      {r.source || "—"}
+                      <SourceCell source={r.source} images={src.images || scrapeImages} />
                     </td>
                     <td className="px-3 py-2 align-top max-w-[260px] break-words italic" style={{ color: "#aaa" }}>
                       {r.evidence ? `“${r.evidence}”` : "—"}
@@ -973,7 +1082,7 @@ export default function ProfileFactsTab() {
         <table className="w-full text-sm">
           <thead>
             <tr style={{ background: "#111", borderBottom: "1px solid #222" }}>
-              {["name", "email", "portfolio", "resume", "facts", "checked", "actions"].map((h) => (
+              {["name", "email", "portfolio", "resume", "facts", "checked", "accuracy", "actions"].map((h) => (
                 <th key={h} className="px-4 py-3 text-left font-semibold" style={{ color: "#555" }}>
                   {h}
                 </th>
@@ -983,14 +1092,14 @@ export default function ProfileFactsTab() {
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center" style={{ color: "#444" }}>
+                <td colSpan={8} className="px-4 py-8 text-center" style={{ color: "#444" }}>
                   loading…
                 </td>
               </tr>
             )}
             {!loading && !people.length && (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center" style={{ color: "#444" }}>
+                <td colSpan={8} className="px-4 py-8 text-center" style={{ color: "#444" }}>
                   no one in the cohort yet — add people above
                 </td>
               </tr>
@@ -1029,6 +1138,7 @@ export default function ProfileFactsTab() {
                   <td className="px-4 py-3 text-xs" style={{ color: mine.length && mine.length >= total ? GR : "#888" }}>
                     {f ? `${mine.length} / ${total}` : "—"}
                   </td>
+                  <td className="px-4 py-3 text-xs whitespace-nowrap">{f ? <AccuracyCell acc={runAccuracy(checks, f.id)} /> : "—"}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <button

@@ -54,7 +54,7 @@ type ExtractedProfile = {
     note?: string;
     pages_unread?: string[]; // site pages found but not read (time limit / failed)
     // added by extract-profile-data from the full page code (older scrapes don't have these)
-    contact_links?: { emails?: string[]; phones?: string[]; socials?: Array<{ platform: string; url: string }> };
+    contact_links?: { emails?: string[]; phones?: string[]; socials?: Array<{ platform: string; url: string; shown?: boolean }> };
     photo_candidates?: Array<{ url: string; alt: string; page: string }>;
   };
   resume?: { source_url?: string; file?: boolean; is_pdf?: boolean; text?: string; note?: string };
@@ -148,7 +148,8 @@ function buildRawText(extracted: ExtractedProfile): string {
         `These are the exact links behind the site's email/phone/social buttons and icons, including ones shown only as an icon or a label like "LINKEDIN".`,
         c.emails?.filter((e) => !isPlaceholderEmail(e)).length ? `Emails: ${c.emails.filter((e) => !isPlaceholderEmail(e)).join(", ")}` : "",
         c.phones?.length ? `Phones: ${c.phones.join(", ")}` : "",
-        ...(c.socials ?? []).map((x) => `${x.platform}: ${x.url}`),
+        ...(c.socials ?? []).map((x) => `${x.platform}: ${x.url}${x.shown === false ? "  (NOT shown on the page — only in a hidden link in the code; could be the site template's or builder's own link. Treat as theirs only if the handle clearly matches their name.)" : ""}`),
+        `A link that credits someone else for the site (e.g. "template by", "made by", "designed by", "built with") is NOT this person's.`,
       ].filter(Boolean).join("\n"),
     );
   }

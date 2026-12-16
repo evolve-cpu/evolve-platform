@@ -63,7 +63,7 @@ type ExtractedProfile = {
     note?: string;
     pages_unread?: string[]; // site pages found but not read (time limit / failed)
     // added by extract-profile-data from the full page code (older scrapes don't have these)
-    contact_links?: { emails?: string[]; phones?: string[]; socials?: Array<{ platform: string; url: string }> };
+    contact_links?: { emails?: string[]; phones?: string[]; socials?: Array<{ platform: string; url: string; shown?: boolean }> };
     photo_candidates?: Array<{ url: string; alt: string; page: string }>;
   };
   resume?: { source_url?: string; file?: boolean; is_pdf?: boolean; text?: string; note?: string };
@@ -181,7 +181,8 @@ function buildRawText(extracted: ExtractedProfile): string {
         `These are the exact links behind the site's email/phone/social buttons and icons, including ones shown only as an icon or a label like "LINKEDIN".`,
         c.emails?.filter((e) => !isPlaceholderEmail(e)).length ? `Emails: ${c.emails.filter((e) => !isPlaceholderEmail(e)).join(", ")}` : "",
         c.phones?.length ? `Phones: ${c.phones.join(", ")}` : "",
-        ...(c.socials ?? []).map((x) => `${x.platform}: ${x.url}`),
+        ...(c.socials ?? []).map((x) => `${x.platform}: ${x.url}${x.shown === false ? "  (NOT shown on the page — only in a hidden link in the code; could be the site template's or builder's own link. Treat as theirs only if the handle clearly matches their name.)" : ""}`),
+        `A link that credits someone else for the site (e.g. "template by", "made by", "designed by", "built with") is NOT this person's.`,
       ].filter(Boolean).join("\n"),
     );
   }
@@ -534,7 +535,7 @@ Hard rules:
 13. Design field: choose from — UX/UI Design, Product Design, Interaction Design, Visual / Graphic Design, Brand / Identity Design, Motion Design, Illustration, Industrial / Product Design, Space / Interior Design, Architecture, Fashion / Textile Design, Game Design, Other. Give primary first, then secondary if clearly present, as "Primary; Secondary".
 14. Sector: from the clients and projects, which of B2B, B2C, D2C, B2B2C, Government / Non-profit the work serves — comma-separated, most common first. "Not clear" if you can't tell.
 15. Personal statement: their own summary/bio/about text, copied as written (trim to ~400 characters).
-16. Contact & social links: the "Contact & social links found in the portfolio's page code" section is authoritative. Report every social link listed there in social_links, and use its emails for the email fact when the resume has none. Source label "Portfolio page code"; evidence = the URL or email itself.
+16. Contact & social links: the "Contact & social links found in the portfolio's page code" section is authoritative for what the site links to. Report every social link listed there in social_links — except ones marked "NOT shown on the page" whose handle doesn't match their name, and links crediting the site's template/builder — and use its emails for the email fact when the resume has none. Source label "Portfolio page code"; evidence = the URL or email itself.
 17. Photo: find the person's own face/portrait in ANY attached image — a Photo candidate, a Page image (even a big banner with text around the face) or a page screenshot. Not a project mockup, a model in a project, a logo or an illustration. A Behance/Dribbble profile photo is the person's own profile picture: if it shows a person, use it — no further proof that it's them is needed. Set photo.value to that image's EXACT URL (the URL is in its label), status "stated", source = the image label, evidence = the image label. Then set photo_crop.box to the face + shoulders area in that image as [ymin, xmin, ymax, xmax], each 0–1000 of the image's height/width (so the face can be shown cut out of a larger image). If the image is already just the portrait, box = [0, 0, 1000, 1000]. Never put a description in photo.value. If no image shows the person, not_found and photo_crop.box = [].
 18. Text INSIDE images counts as written text. Many portfolios put the name ("Hi, I'm Priya"), the bio and the experience list inside a banner image. Read every "Page image" and screenshot; facts found there are "stated", source = the image label, evidence = the words exactly as they appear in the image.
 19. Emails/phones/links that are template placeholders (your@email.com, name@example.com, 123-456-7890, "#") are NOT the person's — ignore them.
@@ -1018,6 +1019,9 @@ serve(async (req) => {
       images_read: ok.imagesUsed,
       page_images_total: countPageImages(extracted),
       images_attached: images.length,
+      // which picture each label was ("Page image 14" → its URL), so a fact
+      // sourced from an image can be opened and checked in the facts tab
+      images: images.map((im) => ({ label: im.label.replace(/ — https?:\/\/\S+$/, ""), url: im.url })),
       fallback_errors: errors,
     };
 
