@@ -127,14 +127,15 @@ export default function ProfileHome({ user, pool, aiEnabled, onMenu, onOpenProgr
         </button>
       </section>
 
+      {/* Get discovered first, Level up under it (Dec 2026 refinements) */}
+      <TalentPoolSection pool={pool} onOpenProgramme={onOpenProgramme} levelUpLabels={levelUpLabels} />
+
       {!rejected && (
         <section className="evx-sec">
           <h4>Level up</h4>
           <LevelUpGrid onOpen={onOpenProgramme} {...levelUpLabels} />
         </section>
       )}
-
-      <TalentPoolSection pool={pool} onOpenProgramme={onOpenProgramme} levelUpLabels={levelUpLabels} />
 
       {/* AI profile — switched off from the admin panel while the AI is
           being tuned (app_settings.ai_profile_building_enabled) */}

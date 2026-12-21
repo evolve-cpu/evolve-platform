@@ -96,14 +96,21 @@ export function useTalentPool(user, setUser) {
     patchUser(data);
   }
 
+  // Joining is instant for now: no admin review in between. The
+  // protect_talent_pool_fields() trigger (talent_pool_self_join.sql) lets a
+  // user move themselves to "approved" once both files are on their profile.
   async function apply() {
     const { data, error } = await supabase
       .from("profiles")
-      .update({ talent_pool_status: "review" })
+      .update({ talent_pool_status: "approved" })
       .eq("id", user.id)
       .select(POOL_FIELDS)
       .maybeSingle();
-    if (error || data?.talent_pool_status !== "review") throw new Error(error?.message || "Couldn't send your application. Try again.");
+    if (!error && data && data.talent_pool_status !== "approved") {
+      // the DB trigger put the old status back: talent_pool_self_join_public_profile.sql isn't applied yet
+      console.warn("talent pool: self-join blocked by protect_talent_pool_fields(). Run talent_pool_self_join_public_profile.sql.");
+    }
+    if (error || data?.talent_pool_status !== "approved") throw new Error(error?.message || "Couldn't add you to the pool. Try again.");
     patchUser(data);
   }
 
@@ -175,7 +182,6 @@ const STATUS_COPY = {
 /* ── My profile → talent pool card, or My work + status once applied ─── */
 export function TalentPoolSection({ pool, onOpenProgramme, levelUpLabels }) {
   const [adding, setAdding] = useState(null); // "portfolio" | "resume"
-  const [sent, setSent] = useState(false);
   const [callOpen, setCallOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -187,7 +193,7 @@ export function TalentPoolSection({ pool, onOpenProgramme, levelUpLabels }) {
     setError("");
     try {
       await pool.apply();
-      setSent(true);
+      // useCelebration() sees "approved" and plays "You’re in the talent pool"
     } catch (e) {
       setError(e.message);
     } finally {
@@ -206,23 +212,12 @@ export function TalentPoolSection({ pool, onOpenProgramme, levelUpLabels }) {
           onClose={() => setCallOpen(false)}
         />
       )}
-      {sent && (
-        <Sheet onClose={() => setSent(false)} className="center" label="Application sent">
-          <span className="evx-badge">
-            <Icon.check style={{ strokeWidth: 2.8 }} />
-          </span>
-          <h2>Application sent</h2>
-          <p>We have your portfolio and resume. We’ll review them and get back to you in 3 to 5 working days.</p>
-          <button type="button" className="evx-btn wide" onClick={() => setSent(false)}>
-            Got it
-          </button>
-        </Sheet>
-      )}
     </>
   );
 
-  // ── not applied yet: the join card ──
-  if (!status) {
+  // ── not in yet: the join card. Older applications still "in review"
+  //    get it too, since joining no longer waits on a review ──
+  if (!status || status === "review") {
     return (
       <section className="evx-sec evx-pool">
         <span className="evx-pool-eyebrow">Join evolve’s exclusive talent pool</span>
@@ -248,8 +243,15 @@ export function TalentPoolSection({ pool, onOpenProgramme, levelUpLabels }) {
             </button>
           ))}
         </div>
-        <button type="button" className="evx-btn wide" data-cta="app_pool_apply" disabled={!ready || busy} onClick={apply}>
-          {busy ? "Sending…" : "Apply"} {!busy && <Icon.arrow />}
+        {/* glows once both files are in, to draw the eye to the last step */}
+        <button
+          type="button"
+          className={`evx-btn wide evx-pool-join${ready && !busy ? " glow" : ""}`}
+          data-cta="app_pool_apply"
+          disabled={!ready || busy}
+          onClick={apply}
+        >
+          {busy ? "Joining…" : "Join the pool"} {!busy && <Icon.arrow />}
         </button>
         {error && <p className="evx-err" role="alert">{error}</p>}
         {sheets}

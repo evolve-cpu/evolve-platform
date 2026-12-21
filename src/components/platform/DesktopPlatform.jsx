@@ -209,7 +209,7 @@ export default function DesktopPlatform({ appView, evolveReview, mentorshipEnrol
           </>
         )}
         {tab === "earn" && <EarnView desktop user={user} setUser={setUser} onBack={toProfile} />}
-        {tab === "network" && approved && <NetworkView user={user} pool={pool} onBack={toProfile} />}
+        {tab === "network" && approved && <NetworkView desktop user={user} setUser={setUser} pool={pool} onBack={toProfile} />}
         {tab === "settings" && (
           <SettingsView
             user={user}

@@ -165,6 +165,23 @@
 .evd .evx-net-me .cover { height: 140px; }
 .evd .evx-net-body { padding: 12px 28px 28px; }
 .evd .evx-net-links { grid-template-columns: repeat(2, minmax(0, 320px)); }
+/* the profile card, side by side (evolve_designers_desktop.html) */
+.evd .evx-pc { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 64px; align-items: stretch; margin: 24px 0 56px; }
+.evd .evx-pc-ph { height: auto; aspect-ratio: 3 / 4; border-radius: 28px; overflow: hidden; }
+.evd .evx-pc-ph .ini { font-size: 110px; }
+.evd .evx-pc-body { padding: 8px 0 0; }
+.evd .evx-pc-det { padding-bottom: 30px; }
+.evd .evx-pc-det h3 { font-size: 44px; line-height: 48px; letter-spacing: -1.2px; }
+.evd .evx-pc-det .role { margin-top: 6px; font-size: 18px; }
+.evd .evx-pc-det .about { margin-top: 22px; max-width: 640px; font-size: 19px; line-height: 28px; }
+.evd .evx-pc-det .skills { margin-top: 12px; font-size: 15px; }
+.evd .evx-pc-det .links { gap: 26px; margin-top: 26px; }
+.evd .evx-pc-det .links a { font-size: 16px; }
+.evd .evx-pc-foot { margin-top: auto; padding-top: 22px; max-width: 560px; }
+.evd .evx-pc-foot > .evx-btn { width: 100%; }
+.evd .evx-net-list { padding-bottom: 60px; }
+.evd .evx-net-list .evx-seg { margin-top: 0; }
+.evd .evx-toast { bottom: 40px; }
 .evd .evx-seg { margin: 36px 0 0; }
 .evd .evx-net-tools { max-width: 520px; margin: 20px 0 0; }
 .evd .evx-chips { margin-top: 12px; padding: 0; flex-wrap: wrap; overflow: visible; }

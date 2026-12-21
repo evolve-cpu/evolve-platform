@@ -262,7 +262,7 @@ function DetailsEdit({ user, onBack, onSave }) {
   );
 }
 
-function PhotoSheet({ user, save, onClose }) {
+export function PhotoSheet({ user, save, onClose }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function upload(file) {

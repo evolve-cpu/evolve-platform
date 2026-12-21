@@ -594,3 +594,86 @@ button.evx-subcard .go { width: 18px; height: 18px; flex: 0 0 18px; color: var(-
 .evx-subview .imgs a { position: relative; display: block; aspect-ratio: 4 / 5; overflow: hidden; border-radius: 10px; border: 1px solid var(--line); }
 .evx-subview .imgs img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .evx-subview .imgs b { position: absolute; left: 6px; bottom: 6px; padding: 1px 7px; border-radius: 999px; background: rgba(0, 0, 0, 0.72); font-size: 11px; color: #fff; }
+
+/* ── Dec 2026 refinements (evolve_designers_mobile.html) ────────────── */
+/* Join the pool: glows once both files are in */
+.evx-pool-join.glow { animation: evx-pool-glow 2.2s ease-in-out infinite; }
+.evx-pool-join.glow svg { animation: evx-pool-nudge 1.1s ease-in-out infinite; }
+@keyframes evx-pool-glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 208, 7, 0); } 50% { box-shadow: 0 0 22px 2px rgba(255, 208, 7, 0.35), 0 0 0 6px rgba(255, 208, 7, 0.18); } }
+@keyframes evx-pool-nudge { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(4px); } }
+
+/* Network: the header's Explore (compass) button */
+.evx-explore-btn { display: flex; align-items: center; justify-content: center; flex: none; width: 40px; height: 40px; padding: 0; border-radius: 50%; background: var(--raise); border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 5px 14px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.09); color: #fff; cursor: pointer; }
+.evx-explore-btn svg { width: 20px; height: 20px; }
+.evx-explore-btn:active { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+.evx-pagebar .r .evx-explore-btn { width: 34px; height: 34px; }
+.evx-pagebar .r .evx-explore-btn svg { width: 17px; height: 17px; }
+
+/* Network: the profile card (also the public page) */
+.evx-pc { margin-top: 14px; }
+.evx-pc-ph { position: relative; height: 350px; background: #2a2a2e center / cover no-repeat; }
+.evx-pc-ph.none { display: flex; align-items: center; justify-content: center; background: linear-gradient(160deg, #3b2a63 0%, #a35bfb 55%, #df0586 100%); }
+.evx-pc-ph .ini { font: 800 84px var(--display); color: rgba(255, 255, 255, 0.92); }
+.evx-pc-body { display: flex; flex-direction: column; padding: 22px 20px 8px; }
+.evx-pc-det .row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.evx-pc-det .ttl { min-width: 0; }
+.evx-pc-det h3 { font: 800 28px/32px var(--display); letter-spacing: -0.01em; color: #fff; }
+.evx-pc-det .role { display: block; margin-top: 3px; font-size: 15px; color: #e8e8ea; }
+.evx-pc-det .about { margin-top: 16px; font-size: 15px; line-height: 21px; color: #e4e4e6; }
+.evx-pc-det .about.writing { display: flex; align-items: center; gap: 8px; color: var(--grey); animation: evx-pulse 1.4s ease-in-out infinite; }
+.evx-pc-det .about.writing svg { flex: none; width: 16px; height: 16px; color: var(--yellow); }
+@keyframes evx-pulse { 50% { opacity: 0.5; } }
+.evx-pc-det .skills { display: block; margin-top: 8px; font-size: 13.5px; color: var(--grey); }
+.evx-pc-det .links { display: flex; flex-wrap: wrap; gap: 22px; margin-top: 16px; }
+.evx-pc-det .links a { font: 700 15px var(--body); color: #fff; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.evx-pc-det .links a:hover { color: var(--yellow); }
+.evx-pc-edit { display: flex; align-items: center; justify-content: center; flex: none; width: 35px; height: 35px; padding: 0; border-radius: 50%; background: var(--raise); border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: 0 5px 14px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.09); color: #fff; cursor: pointer; }
+.evx-pc-edit svg { width: 15px; height: 15px; }
+.evx-pc-edit:active { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+.evx-pc-foot { margin-top: 22px; }
+.evx-pub-live { display: flex; align-items: center; gap: 12px; }
+.evx-pub-live .dot { flex: none; width: 9px; height: 9px; margin: 0 3px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px rgba(71, 215, 100, 0.18); }
+.evx-pub-live a { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 14.5px var(--body); color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+.evx-pub-share { flex: none; height: 38px; padding: 0 16px; border-radius: 999px; background: var(--raise); border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); color: #fff; font: 700 14px var(--body); cursor: pointer; }
+.evx-person small.hl { color: #d6d6d9; }
+
+/* publish consent */
+.evx-cons-list { margin: 0 0 22px; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-weight: 700; line-height: 22px; }
+.evx-cons-list li::marker { color: var(--grey); }
+.evx-cons-note { margin: 14px 0 0; text-align: center; font-size: 12.5px; line-height: 18px; color: var(--grey); }
+.evx-cons-note a { color: #fff; text-decoration: underline; text-underline-offset: 2px; }
+
+/* edit sheet */
+.evx-pe { display: flex; flex-direction: column; }
+.evx-pe-scroll { margin-bottom: 16px; }
+.evx-pe-photo { display: flex; align-items: center; gap: 14px; margin: 8px 0 4px; padding: 0; border: 0; background: none; color: var(--yellow); font: 700 14px var(--body); cursor: pointer; }
+.evx-pe-photo .evx-av { width: 64px; height: 64px; font-size: 22px; }
+.evx-pe-about { min-height: 72px !important; margin-bottom: 4px !important; }
+.evx-pe-ai { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; line-height: 17px; color: var(--grey); }
+.evx-pe-ai button { flex: none; padding: 4px 0; border: 0; background: none; color: var(--yellow); font: 700 13px var(--body); cursor: pointer; }
+.evx-pe-ai button:disabled { opacity: 0.5; cursor: default; }
+.evx-pe-files { display: flex; flex-direction: column; gap: 8px; }
+.evx-pe-file { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card-2); color: #fff; text-align: left; cursor: pointer; }
+.evx-pe-file > svg { flex: none; width: 22px; height: 22px; }
+.evx-pe-file span { flex: 1; min-width: 0; }
+.evx-pe-file b { display: block; font-size: 14.5px; }
+.evx-pe-file small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; color: var(--grey); }
+.evx-pe-file .go { width: 16px; height: 16px; color: var(--grey-dim); }
+.evx-pe-unpub { display: block; width: 100%; margin-top: 12px; padding: 10px; border: 0; background: none; color: var(--error); font: 700 15px var(--body); cursor: pointer; }
+
+.evx-toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); z-index: 120; transform: translateX(-50%); padding: 11px 18px; border-radius: 999px; background: #fff; color: #161616; font: 700 14px var(--body); white-space: nowrap; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); animation: evx-fade 0.2s ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .evx-pool-join.glow, .evx-pool-join.glow svg, .evx-pc-det .about.writing { animation: none; }
+}
+
+/* public profile page (/p/:username) */
+.evx-public { padding-bottom: 40px; }
+.evx-public-top { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; }
+.evx-public-top img { display: block; width: 32px; height: 32px; }
+.evx-public-top span { font: 700 13px var(--body); color: var(--grey); }
+.evx-public .evx-pc { margin-top: 0; }
+.evx-public-note { font-size: 14px; color: var(--grey); }
+.evx-public-note a { color: #fff; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.evx-public.evd .evx-public-top { max-width: 1180px; margin: 0 auto; padding: 24px 40px; }
+.evx-public.evd .evx-public-main { max-width: 1180px; margin: 0 auto; padding: 0 40px; }

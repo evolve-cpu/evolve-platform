@@ -1084,6 +1084,7 @@ const Footer = lazy(() => import("./components/Footer"));
 const Onboarding = lazy(() => import("./pages/Onboarding/Onboarding"));
 const PublicProfile = lazy(() => import("./pages/PublicProfile"));
 const PlatformApp = lazy(() => import("./pages/PlatformApp"));
+const PublishedProfile = lazy(() => import("./pages/PublishedProfile"));
 const ProgrammePortfolioReview = lazy(
   () => import("./pages/ProgrammePortfolioReview")
 );
@@ -1266,6 +1267,7 @@ const AppLayout = () => {
       path.startsWith("/mentorship-session") ||
       path.startsWith("/evolve-in-person") ||
       path.startsWith("/profile/") ||
+      path.startsWith("/p/") ||
       path.startsWith("/app") ||
       path.startsWith("/typetober") ||
       path.startsWith("/events/");
@@ -1314,6 +1316,7 @@ const AppLayout = () => {
   const shouldShowFooter =
     !hideFooterRoutes.includes(location.pathname) &&
     !location.pathname.startsWith("/profile/") &&
+    !location.pathname.startsWith("/p/") &&
     location.pathname !== "/app" &&
     !location.pathname.startsWith("/app/") &&
     !location.pathname.startsWith("/earn-review/") &&
@@ -1387,6 +1390,7 @@ const AppLayout = () => {
       location.pathname === "/admin/dashboard" ||
       location.pathname === "/onboarding" ||
       location.pathname.startsWith("/profile/") ||
+      location.pathname.startsWith("/p/") ||
       location.pathname === "/app" ||
       location.pathname.startsWith("/app/") ||
       location.pathname.startsWith("/space/") ||
@@ -1795,6 +1799,7 @@ const AppLayout = () => {
             <Route path="/typetober/*" element={<Typetober />} />
             <Route path="/onboarding" element={<Onboarding />} />
             <Route path="/profile/:username" element={<PublicProfile />} />
+            <Route path="/p/:username" element={<PublishedProfile />} />
             <Route path="/app/*" element={<PlatformApp />} />
             <Route
               path="/programmes/portfolio-review"

@@ -11,7 +11,7 @@ import { useAuth } from "../hooks/useAuth";
 import BlackNav from "../components/BlackNav";
 // import GrowthMascot from "../components/GrowthMascot"; // growth feature disabled
 import { evolve_cube } from "../assets/images/Home";
-import { signin_left_pannel } from "../assets/images/Nav";
+import { signin_left_pannel, signin_mobile_door } from "../assets/images/Nav";
 
 /* ─── Google icon ─────────────────────────────────────────────────────────── */
 const GOOGLE_ICON = (
@@ -334,10 +334,26 @@ export default function SignIn({ onClose } = {}) {
             </div>
           )}
 
-          {/* form panel — vertically + horizontally centered on mobile/tablet-portrait */}
-          <div className="flex flex-col flex-1 items-center justify-center px-6 py-10">
-            <div className="w-full max-w-sm md:max-w-md mx-auto flex flex-col gap-5">
-              {showBack && <BackBtn onBack={goBack} />}
+          {/* phones / tablet portrait: the door art on top, everything below centred */}
+          {!embedded && (
+            <div className="lg:hidden relative flex-shrink-0 overflow-hidden bg-[#161616]" style={{ height: "46vh", minHeight: 260, maxHeight: 460, marginTop: 64 }}>
+              <img
+                src={signin_mobile_door}
+                alt=""
+                className="w-full h-full object-cover"
+                style={{ objectPosition: "50% 62%" }}
+              />
+            </div>
+          )}
+
+          {/* form panel — centred on desktop; on phones it sits under the art */}
+          <div className={`flex flex-col flex-1 items-center px-6 ${embedded ? "justify-center py-10" : "justify-start pt-6 pb-8 lg:justify-center lg:py-10"}`}>
+            <div className="w-full max-w-sm md:max-w-md mx-auto flex flex-col gap-5 text-center lg:text-left">
+              {showBack && (
+                <div className={embedded ? "" : "hidden lg:block"}>
+                  <BackBtn onBack={goBack} />
+                </div>
+              )}
 
               {/* mobile-only compact brand header */}
               {/* <div className="flex md:hidden flex-col items-center text-center gap-2 mb-2">
@@ -348,7 +364,7 @@ export default function SignIn({ onClose } = {}) {
               <div className="text-center lg:text-left">
                 <h1
                   className="text-white font-bold leading-tight"
-                  style={{ fontSize: 40, letterSpacing: "-0.16px" }}
+                  style={{ fontSize: "clamp(30px, 8vw, 40px)", letterSpacing: "-0.16px" }}
                 >
                   Let's build your
                   <br />

@@ -138,7 +138,7 @@ export default function MobilePlatform({ appView, evolveReview, mentorshipEnroll
           </>
         )}
         {tab === "earn" && <EarnView user={user} setUser={setUser} onBack={toProfile} />}
-        {tab === "network" && approved && <NetworkView user={user} pool={pool} onBack={toProfile} />}
+        {tab === "network" && approved && <NetworkView user={user} setUser={setUser} pool={pool} onBack={toProfile} />}
         {tab === "settings" && (
           <SettingsView
             user={user}
