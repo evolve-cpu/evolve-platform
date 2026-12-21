@@ -35,6 +35,14 @@ function personLine(p) {
   return p.designation || "Designer";
 }
 
+// Google / LinkedIn sign-in photos come as small thumbnails (e.g. "=s96-c"),
+// which go blurry on a big card: ask for a large one instead
+export function bigPhoto(url) {
+  if (!url) return url;
+  if (/googleusercontent\.com/.test(url)) return url.replace(/=s\d+(-c)?$/, "=s1000-c").replace(/\/s\d+(-c)?\//, "/s1000-c/");
+  return url;
+}
+
 export const publicUrl = (username) => `${window.location.origin}/p/${username}`;
 
 /* ── the card itself: shared by Network and the public page (/p/:username) ── */
@@ -42,8 +50,8 @@ export function ProfileCard({ person, role, headline, skills, links, onEdit, wri
   const skillLine = (skills?.length ? skills : [person.design_area].filter(Boolean)).slice(0, 3).join(" · ");
   return (
     <div className="evx-pc">
-      <div className={`evx-pc-ph${person.avatar_url ? "" : " none"}`} style={person.avatar_url ? { backgroundImage: `url(${person.avatar_url})` } : undefined}>
-        {!person.avatar_url && <span className="ini">{initials(person.name)}</span>}
+      <div className={`evx-pc-ph${person.avatar_url ? " has" : " none"}`}>
+        {person.avatar_url ? <img src={bigPhoto(person.avatar_url)} alt="" /> : <span className="ini">{initials(person.name)}</span>}
       </div>
       <div className="evx-pc-body">
         <div className="evx-pc-det">

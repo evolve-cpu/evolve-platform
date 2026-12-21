@@ -610,8 +610,11 @@ button.evx-subcard .go { width: 18px; height: 18px; flex: 0 0 18px; color: var(-
 .evx-pagebar .r .evx-explore-btn svg { width: 17px; height: 17px; }
 
 /* Network: the profile card (also the public page) */
-.evx-pc { margin-top: 14px; }
-.evx-pc-ph { position: relative; height: 350px; background: #2a2a2e center / cover no-repeat; }
+.evx-pc { margin-top: 26px; }
+.evx-pc-ph { position: relative; height: 350px; background: #2a2a2e; }
+/* a photo shows whole (full width, its own height); no photo = the gradient block */
+.evx-pc-ph.has { height: auto; }
+.evx-pc-ph.has img { display: block; width: 100%; height: auto; }
 .evx-pc-ph.none { display: flex; align-items: center; justify-content: center; background: linear-gradient(160deg, #3b2a63 0%, #a35bfb 55%, #df0586 100%); }
 .evx-pc-ph .ini { font: 800 84px var(--display); color: rgba(255, 255, 255, 0.92); }
 .evx-pc-body { display: flex; flex-direction: column; padding: 22px 20px 8px; }

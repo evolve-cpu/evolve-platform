@@ -168,6 +168,7 @@
 /* the profile card, side by side (evolve_designers_desktop.html) */
 .evd .evx-pc { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 64px; align-items: stretch; margin: 24px 0 56px; }
 .evd .evx-pc-ph { height: auto; aspect-ratio: 3 / 4; border-radius: 28px; overflow: hidden; }
+.evd .evx-pc-ph.has img { height: 100%; object-fit: cover; object-position: 50% 20%; }
 .evd .evx-pc-ph .ini { font-size: 110px; }
 .evd .evx-pc-body { padding: 8px 0 0; }
 .evd .evx-pc-det { padding-bottom: 30px; }

@@ -6,11 +6,10 @@
 //   POST  Authorization: Bearer <user's access token>
 //   → { headline: string, skills: string[] }
 //
-// Resume / portfolio PDFs go to Gemini as documents; links are read as text
-// through Jina's reader. Nothing is stored except headline_generated_at,
+// Resume and portfolio (files or links) are read as text through Jina's
+// reader. Nothing is stored except headline_generated_at,
 // which spaces calls out (one every COOLDOWN_S per person).
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { encode as encodeBase64 } from "https://deno.land/std@0.168.0/encoding/base64.ts";
 
 const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY") ?? "";
 const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
@@ -33,7 +32,6 @@ const SERVICE_ROLE_KEY = (() => {
 })();
 
 const COOLDOWN_S = 20;
-const MAX_PDF_BYTES = 12 * 1024 * 1024;
 const MAX_TEXT = 12000;
 const HEADLINE_MAX = 110;
 
@@ -76,29 +74,32 @@ async function stamp(id: string) {
   });
 }
 
-const isPdf = (url: string) => /\.pdf($|[?#])/i.test(url);
 const withScheme = (u: string) => (/^https?:\/\//i.test(u) ? u : `https://${u}`);
 
-type Part = { text: string } | { inlineData: { mimeType: string; data: string } };
+type Part = { text: string };
 
-// a PDF (an uploaded file or a link straight to one) → a document part;
-// anything else → readable text from Jina
+// Every source (a PDF file, a PDF link or a website) is read as plain text
+// through Jina's reader. Sending the PDF itself as base64 ran the worker out
+// of memory (WORKER_RESOURCE_LIMIT), so nothing big is held here.
 async function sourcePart(label: string, url: string | null): Promise<Part[]> {
   if (!url) return [];
   const u = withScheme(url);
   try {
-    if (isPdf(u)) {
-      const res = await fetch(u);
-      if (!res.ok) return [];
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      if (!bytes.length || bytes.length > MAX_PDF_BYTES) return [{ text: `${label}: ${u} (file too large to read)` }];
-      return [{ text: `--- ${label} (PDF attached) ---` }, { inlineData: { mimeType: "application/pdf", data: encodeBase64(bytes) } }];
-    }
     const res = await fetch(`https://r.jina.ai/${u}`, {
       headers: { Accept: "text/plain", ...(JINA_API_KEY ? { Authorization: `Bearer ${JINA_API_KEY}` } : {}) },
     });
-    if (!res.ok) return [{ text: `${label}: ${u} (couldn't be read)` }];
-    const text = (await res.text()).replace(/\n{3,}/g, "\n\n").slice(0, MAX_TEXT);
+    if (!res.ok || !res.body) return [{ text: `${label}: ${u} (couldn't be read)` }];
+    // stream and stop once there's enough, instead of buffering the whole page
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let text = "";
+    while (text.length < MAX_TEXT) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += dec.decode(value, { stream: true });
+    }
+    reader.cancel().catch(() => {});
+    text = text.replace(/\n{3,}/g, "\n\n").slice(0, MAX_TEXT);
     return [{ text: `--- ${label} (${u}) ---\n${text}` }];
   } catch {
     return [{ text: `${label}: ${u} (couldn't be read)` }];
