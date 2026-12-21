@@ -8,8 +8,8 @@ import {
   // signInWithLinkedIn
 } from "../auth/signInLogic";
 import { useAuth } from "../hooks/useAuth";
-import BlackNav from "../components/BlackNav";
 // import GrowthMascot from "../components/GrowthMascot"; // growth feature disabled
+import BlackNav from "../components/BlackNav";
 import { evolve_cube } from "../assets/images/Home";
 import { signin_left_pannel, signin_mobile_door } from "../assets/images/Nav";
 
@@ -336,7 +336,7 @@ export default function SignIn({ onClose } = {}) {
 
           {/* phones / tablet portrait: the door art on top, everything below centred */}
           {!embedded && (
-            <div className="lg:hidden relative flex-shrink-0 overflow-hidden bg-[#161616]" style={{ height: "46vh", minHeight: 260, maxHeight: 460, marginTop: 64 }}>
+            <div className="lg:hidden relative flex-shrink-0 overflow-hidden bg-[#161616]" style={{ height: "46vh", minHeight: 260, maxHeight: 460 }}>
               <img
                 src={signin_mobile_door}
                 alt=""
@@ -610,7 +610,10 @@ export default function SignIn({ onClose } = {}) {
 
   return (
     <div className="min-h-screen flex flex-col" style={{ backgroundColor: "#161618" }}>
-      <BlackNav onLogoClick={() => navigate("/")} />
+      {/* navbar on desktop only; phones open straight onto the door art */}
+      <div className="hidden lg:block">
+        <BlackNav onLogoClick={() => navigate("/")} />
+      </div>
       {content}
     </div>
   );
