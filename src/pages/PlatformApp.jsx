@@ -36,7 +36,9 @@ export default function PlatformApp() {
   const [retrying, setRetrying] = useState(false);
   const dev = useDevFlags();
 
-  const needsTrialStart = !!user && !user.trial_started_at;
+  // evolve for companies accounts have their own app and never get a trial
+  const isCompany = user?.account_type === "company";
+  const needsTrialStart = !!user && !isCompany && !user.trial_started_at;
 
   useEffect(() => {
     if (!user) return;
@@ -84,6 +86,7 @@ export default function PlatformApp() {
   }, [user?.id, needsTrialStart]);
 
   if (authLoading) return <PlatformLoading />;
+  if (isCompany) return <Navigate to="/companies/app" replace />;
 
   if (!user) {
     // survives the OAuth round trip, unlike router state (see SignIn.jsx)

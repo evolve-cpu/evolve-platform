@@ -4,6 +4,7 @@ import { findFreeSlug } from "../lib/slug";
 import { callAdminApi } from "../supabaseAdminClient";
 import { excludeIfTeam } from "../lib/clarity";
 import { trackSignup, pingActive } from "../lib/platformAnalytics";
+import { isFreeEmail } from "../pages/companies/lib";
 
 /**
  * AuthContext
@@ -22,6 +23,15 @@ import { trackSignup, pingActive } from "../lib/platformAnalytics";
  * No guest / anonymous users.
  */
 const AuthContext = createContext(null);
+
+// evolve for companies: the sign-in page at /companies (Google returns
+// there too) and the email code, which carries account_type in its metadata
+function isCompanySignIn(authUser) {
+  return (
+    authUser?.user_metadata?.account_type === "company" ||
+    window.location.pathname.startsWith("/companies")
+  );
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser]               = useState(null);
@@ -105,10 +115,38 @@ export function AuthProvider({ children }) {
       .maybeSingle();
 
     if (profile) {
-      const provisioned = profile.username
+      // company accounts (evolve for companies, /companies) never get a
+      // username: that's what keeps them out of the student platform
+      const provisioned = profile.username || profile.account_type === "company"
         ? profile
         : await provisionIndividual(authUser, profile);
       setUser(buildUser(authUser, provisioned));
+      return;
+    }
+
+    // signed up from /companies: a bare company profile — no username, no
+    // trial, no student welcome email, not counted as a designer sign-up.
+    // A personal inbox gets no row at all (the sign-in page signs it out).
+    if (isCompanySignIn(authUser)) {
+      if (isFreeEmail(authUser.email)) {
+        setUser(buildUser(authUser, { name: null, account_type: "company" }));
+        return;
+      }
+      const { data: companyProfile } = await supabase
+        .from("profiles")
+        .upsert(
+          {
+            id: authUser.id,
+            email: authUser.email,
+            name: authUser.user_metadata?.full_name || authUser.user_metadata?.name || null,
+            avatar_url: authUser.user_metadata?.avatar_url || authUser.user_metadata?.picture || null,
+            account_type: "company"
+          },
+          { onConflict: "id" }
+        )
+        .select()
+        .single();
+      setUser(buildUser(authUser, companyProfile || { account_type: "company" }));
       return;
     }
 
@@ -246,7 +284,9 @@ export function AuthProvider({ children }) {
       talent_pool_reason:      profile.talent_pool_reason ?? null,
       talent_pool_applied_at:  profile.talent_pool_applied_at ?? null,
       talent_pool_slot_id:     profile.talent_pool_slot_id ?? null,
-      earn_joined_at:          profile.earn_joined_at ?? null
+      earn_joined_at:          profile.earn_joined_at ?? null,
+      // 'company' for evolve for companies accounts (corporate_app.sql)
+      account_type:            profile.account_type ?? null
     };
   }
 

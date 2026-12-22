@@ -1096,6 +1096,9 @@ const InstituteSettingsPage = lazy(
 const InviteAccept = lazy(() => import("./pages/InviteAccept"));
 const Institutions = lazy(() => import("./pages/Institutions"));
 const Corporates = lazy(() => import("./pages/Corporates"));
+// evolve for companies: sign-in link shared with hiring teams + their app
+const CompanySignIn = lazy(() => import("./pages/companies/CompanySignIn"));
+const CompanyApp = lazy(() => import("./pages/companies/CompanyApp"));
 const ProfileCreation = lazy(
   () => import("./pages/Ecosystem/ProfileCreation")
 );
@@ -1270,6 +1273,7 @@ const AppLayout = () => {
       path.startsWith("/p/") ||
       path.startsWith("/app") ||
       path.startsWith("/typetober") ||
+      path.startsWith("/companies") ||
       path.startsWith("/events/");
     if (exempt) return;
 
@@ -1324,6 +1328,7 @@ const AppLayout = () => {
     !location.pathname.startsWith("/institute/") &&
     !location.pathname.startsWith("/invite/") &&
     !location.pathname.startsWith("/typetober/") &&
+    !location.pathname.startsWith("/companies") &&
     !isEventDetailRoute;
 
   // Check orientation for tablets
@@ -1395,7 +1400,8 @@ const AppLayout = () => {
       location.pathname.startsWith("/app/") ||
       location.pathname.startsWith("/space/") ||
       location.pathname.startsWith("/institute/") ||
-      location.pathname.startsWith("/invite/")
+      location.pathname.startsWith("/invite/") ||
+      location.pathname.startsWith("/companies")
     ) {
       setShowNavbar(false);
       setIsHomeIntroActive(false);
@@ -1795,6 +1801,8 @@ const AppLayout = () => {
               }
             />
             <Route path="/signin" element={<SignIn />} />
+            <Route path="/companies" element={<CompanySignIn />} />
+            <Route path="/companies/app/*" element={<CompanyApp />} />
             {/* /typetober/:username/:letter[-n] are share links; one route so the page never remounts */}
             <Route path="/typetober/*" element={<Typetober />} />
             <Route path="/onboarding" element={<Onboarding />} />

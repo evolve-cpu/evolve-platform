@@ -52,6 +52,7 @@ const SKIP = [
   /^\/admin/,
   /^\/app(\/|$)/,
   /^\/signin/,
+  /^\/companies(\/|$)/,
   /^\/onboarding/,
   /^\/invite\//,
   /^\/payment/,
