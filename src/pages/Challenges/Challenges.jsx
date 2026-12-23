@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import SEO from "../../components/SEO";
-import { fetchChallenges, monthAndYear } from "../../lib/challenges";
+import { monthAndYear, useChallenges } from "../../lib/challenges";
 import { Arrow, RaysHero } from "./shared";
 import { PastSkeleton, UpcomingSkeleton } from "./Skeletons";
 import "./challenges.css";
@@ -88,22 +88,16 @@ function PastCard({ c }) {
 export default function Challenges() {
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "past" ? "past" : "upcoming";
-  const [lists, setLists] = useState(null);
-  const [failed, setFailed] = useState(false);
+  const { rows, failed } = useChallenges();
+  const lists = useMemo(
+    () =>
+      rows && {
+        upcoming: rows.filter((c) => c.status !== "past"),
+        past: rows.filter((c) => c.status === "past").reverse()
+      },
+    [rows]
+  );
   const tabRefs = useRef({});
-
-  useEffect(() => {
-    let alive = true;
-    fetchChallenges()
-      .then((l) => alive && setLists(l))
-      .catch((err) => {
-        console.error("challenges load error:", err.message);
-        if (alive) setFailed(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   const open = (id) => setParams(id === "past" ? { tab: "past" } : {}, { replace: true, preventScrollReset: true });
 
@@ -117,7 +111,7 @@ export default function Challenges() {
     tabRefs.current[id]?.focus();
   }
 
-  const note = failed ? "We couldn’t load the challenges. Please refresh the page." : null;
+  const note = failed && !lists ? "We couldn’t load the challenges. Please refresh the page." : null;
   const loading = !lists && !failed;
 
   return (

@@ -1,4 +1,4 @@
-import { supabase } from "../supabaseClient";
+import { useEffect, useState } from "react";
 
 /*
   evolve challenges: rows of public.challenges (supabase/migrations/
@@ -19,31 +19,74 @@ import { supabase } from "../supabaseClient";
   Anything left empty is simply not shown.
 */
 
-const LIST_COLUMNS = "id, slug, title, blurb, cover_url, starts_on, status";
+/*
+  Speed: all the public rows together are only a few KB, so one request
+  brings every challenge with its content. index.html starts that request
+  before the app's code has even downloaded (window.__challenges); the copy
+  kept in the browser lets repeat visits show straight away and then update.
+  A plain fetch, because supabase-js holds every query until the visitor's
+  sign-in has been checked, and these rows are public anyway.
+*/
+const API = `${import.meta.env.VITE_SUPABASE_URL}/rest/v1/challenges?select=id,slug,title,blurb,cover_url,starts_on,status,content&status=neq.draft&order=starts_on.asc`;
+const STORE = "evolve_challenges_v1";
+const FRESH_MS = 60_000;
 
-export async function fetchChallenges() {
-  const { data, error } = await supabase
-    .from("challenges")
-    .select(LIST_COLUMNS)
-    .neq("status", "draft")
-    .order("starts_on", { ascending: true });
-  if (error) throw error;
-  const rows = data || [];
-  return {
-    upcoming: rows.filter((c) => c.status !== "past"),
-    past: rows.filter((c) => c.status === "past").reverse()
-  };
+let rows = null;
+let loadedAt = 0;
+let pending = null;
+
+try {
+  const saved = JSON.parse(localStorage.getItem(STORE));
+  if (Array.isArray(saved)) rows = saved;
+} catch {
+  // private mode or a damaged copy: load normally
 }
 
-export async function fetchChallenge(slug) {
-  const { data, error } = await supabase
-    .from("challenges")
-    .select(`${LIST_COLUMNS}, content`)
-    .eq("slug", slug)
-    .neq("status", "draft")
-    .maybeSingle();
-  if (error) throw error;
-  return data ? { ...data, content: data.content || {} } : null;
+async function request() {
+  const early = window.__challenges;
+  window.__challenges = null;
+  let data = early ? await early : null; // null when the early request failed
+  if (!Array.isArray(data)) {
+    const res = await fetch(API, { headers: { apikey: import.meta.env.VITE_SUPABASE_ANON_KEY } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    data = await res.json();
+  }
+  rows = data;
+  loadedAt = Date.now();
+  try {
+    localStorage.setItem(STORE, JSON.stringify(data));
+  } catch {
+    // storage full or blocked: only the instant repeat visit is lost
+  }
+  return data;
+}
+
+/** The latest rows; asks the server at most once a minute. */
+export function loadChallenges() {
+  if (rows && Date.now() - loadedAt < FRESH_MS) return Promise.resolve(rows);
+  pending ??= request().finally(() => {
+    pending = null;
+  });
+  return pending;
+}
+
+/** The saved copy at once if there is one, then the latest.
+    checked: the server has answered (or failed), so a missing row is really missing. */
+export function useChallenges() {
+  const [state, setState] = useState(() => ({ rows, checked: Date.now() - loadedAt < FRESH_MS, failed: false }));
+  useEffect(() => {
+    let alive = true;
+    loadChallenges()
+      .then((latest) => alive && setState({ rows: latest, checked: true, failed: false }))
+      .catch((err) => {
+        console.error("challenges load error:", err.message);
+        if (alive) setState((s) => ({ ...s, checked: true, failed: true }));
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return state;
 }
 
 const MONTHS = ["Jan", "Feb", "March", "April", "May", "June", "July", "Aug", "Sept", "Oct", "Nov", "Dec"];

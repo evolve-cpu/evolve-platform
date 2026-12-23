@@ -1114,7 +1114,8 @@ import CollegeSelfReflection from "./pages/College_Activity_Page/CollegeSelfRefl
 import CollegeRealityCheck from "./pages/College_Activity_Page/CollegeRealityCheck.jsx";
 import CollegeActivationVerify from "./pages/College_Activity_Page/CollegeActivationVerify.jsx";
 import AdminLogin from "./pages/admn/AdminLogin.jsx";
-import AdminDashboard from "./pages/admn/AdminDashboard.jsx";
+// lazy: it brings the chart and PDF libraries, which visitors never need
+const AdminDashboard = lazy(() => import("./pages/admn/AdminDashboard.jsx"));
 import AdminGuard from "./routes/AdminGuard.jsx";
 import MentorshipGuard from "./routes/MentorshipGuard.jsx";
 import Mentorship from "./pages/Mentorship.jsx";
@@ -1128,8 +1129,7 @@ import { isAnant } from "./tenants/index.js";
 import { AnantThemeProvider } from "./context/AnantThemeContext.jsx";
 const SignIn = lazy(() => import("./pages/SignIn.jsx"));
 const Typetober = lazy(() => import("./pages/Typetober/Typetober.jsx"));
-const Challenges = lazy(() => import("./pages/Challenges/Challenges.jsx"));
-const ChallengeDetail = lazy(() => import("./pages/Challenges/ChallengeDetail.jsx"));
+import { ChallengeDetail, Challenges, isChallengesPath } from "./pages/Challenges/lazy.js";
 const Payment = lazy(() => import("./pages/Payment.jsx"));
 const MentorshipSession = lazy(() => import("./pages/MentorshipSession.jsx"));
 const Terms = lazy(() => import("./pages/Terms.jsx"));
@@ -1203,7 +1203,9 @@ class RouteErrorBoundary extends Component {
 /* ------------------------------ Inner Layout ------------------------------ */
 const AppLayout = () => {
   const [showNavbar, setShowNavbar] = useState(true);
-  const [isLoading, setIsLoading] = useState(true);
+  // the loading screen waits for the homepage pictures; the challenges pages
+  // don't use them and have their own skeletons
+  const [isLoading, setIsLoading] = useState(() => !isChallengesPath(window.location.pathname));
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [deviceType, setDeviceType] = useState(getDeviceType());
   const [showOrientationWarning, setShowOrientationWarning] = useState(false);
@@ -1417,6 +1419,7 @@ const AppLayout = () => {
 
   // Preload images with working progress
   useEffect(() => {
+    if (isChallengesPath(window.location.pathname)) return;
     const preloadImages = async () => {
       const imageUrls = Object.values(images).filter(
         (img) =>

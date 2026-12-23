@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import SEO from "../../components/SEO";
-import { fetchChallenge, monthAndYear } from "../../lib/challenges";
+import { monthAndYear, useChallenges } from "../../lib/challenges";
 import ChallengeBrief from "./ChallengeBrief";
 import ChallengeRecap from "./ChallengeRecap";
 import { RaysHero } from "./shared";
@@ -15,24 +14,13 @@ const TYPETOBER = { slug: "typetober", title: "Typetober", blurb: "", status: "p
    Admin → "challenges". Live ones show the brief, past ones the winners. */
 export default function ChallengeDetail() {
   const { slug } = useParams();
-  const [state, setState] = useState({ slug: null });
+  const { rows, checked, failed } = useChallenges();
 
-  useEffect(() => {
-    let alive = true;
-    fetchChallenge(slug)
-      .then((c) => alive && setState({ slug, c }))
-      .catch((err) => {
-        console.error("challenge load error:", err.message);
-        if (alive) setState({ slug, failed: true });
-      });
-    return () => {
-      alive = false;
-    };
-  }, [slug]);
-
-  const loading = state.slug !== slug;
+  const found = rows?.find((r) => r.slug === slug);
+  const loading = !found && !checked;
   if (loading && slug !== TYPETOBER.slug) return <ChallengeSkeleton />;
-  const { c, failed } = loading ? { c: TYPETOBER } : state;
+  const row = loading ? TYPETOBER : found;
+  const c = row && { ...row, content: row.content || {} };
 
   if (!c) {
     return (

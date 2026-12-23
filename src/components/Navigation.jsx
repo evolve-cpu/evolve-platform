@@ -18,8 +18,6 @@ import { useAuth } from "../hooks/useAuth";
 import { supabase } from "../supabaseClient";
 import AuthModal from "./AuthModal";
 import { trackSignupCta } from "../lib/platformAnalytics";
-import { jsPDF } from "jspdf";
-import html2canvas from "html2canvas";
 import { ctaSlug } from "../utils/analytics";
 
 function ordinalDate(dateStr) {
@@ -233,6 +231,8 @@ const Navigation = ({
   const downloadReceipt = async () => {
     const ref = window.innerWidth >= 768 ? receiptDesktopRef : receiptMobileRef;
     if (!ref.current || !payment) return;
+    // loaded on demand: every page has this header, few visitors want a receipt
+    const [{ jsPDF }, { default: html2canvas }] = await Promise.all([import("jspdf"), import("html2canvas")]);
     const canvas = await html2canvas(ref.current, { scale: 2, useCORS: true });
     const imgData = canvas.toDataURL("image/png");
     const w = canvas.width / 2;

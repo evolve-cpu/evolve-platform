@@ -329,7 +329,8 @@ export default defineConfig(({ mode }) => {
           "supabase": ["@supabase/supabase-js"],
           "lottie": ["@lottiefiles/dotlottie-react"],
           "query": ["@tanstack/react-query"],
-          "pdf-tools": ["jspdf", "html2canvas"],
+          // jspdf + html2canvas are left out on purpose: as a named chunk they
+          // pick up a shared Vite helper, so every page would download them
           "react-pdf": ["@react-pdf/renderer"],
           "ui-radix": [
             "@radix-ui/react-accordion",

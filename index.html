@@ -15,6 +15,18 @@
       } catch (e) {}
     </script>
 
+    <!-- Challenges pages: ask for their content now, while the app's code is
+         still downloading. Picked up in src/lib/challenges.js, which must
+         ask for the same columns. -->
+    <script>
+      if (/^\/challenges(\/|$)/.test(location.pathname) && window.fetch) {
+        window.__challenges = fetch(
+          "%VITE_SUPABASE_URL%/rest/v1/challenges?select=id,slug,title,blurb,cover_url,starts_on,status,content&status=neq.draft&order=starts_on.asc",
+          { headers: { apikey: "%VITE_SUPABASE_ANON_KEY%" } }
+        ).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+      }
+    </script>
+
     <!-- Default title & description (overridden per-page by react-helmet-async) -->
     <title>evolve — a design ecosystem built around your journey</title>
     <meta name="description" content="Not just a course. Not just a community. evolve brings together learning, mentorship, sessions, and community, so you can pick what moves you forward, wherever you are in design." />
