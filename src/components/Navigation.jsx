@@ -50,7 +50,7 @@ export const SITE_NAV_ITEMS = [
   { path: "/portfolio-review", label: "Portfolio Review" },
   { path: "/earn-with-evolve", label: "Earn with evolve" },
   { path: "/community", label: "Community" },
-  { path: "/typetober", label: "Typetober" },
+  { path: "/challenges", label: "Challenges" },
   { path: "/pricing", label: "Pricing" },
   { path: "/about", label: "About" },
   { path: "/contact", label: "Contact Us", isModal: true }

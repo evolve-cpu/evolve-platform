@@ -11,6 +11,7 @@ import EventsTab from "./EventsTab";
 import VerificationTab from "./VerificationTab";
 import TalentPoolTab, { EarnSubmissionsTab } from "./TalentPoolTab";
 import CompaniesTab from "./CompaniesTab";
+import ChallengesTab from "./ChallengesTab";
 import GrantAccessTab from "./GrantAccessTab";
 import TypetoberReportTab from "./TypetoberReportTab";
 import TypetoberCouponsTab from "./TypetoberCouponsTab";
@@ -1605,6 +1606,7 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
     { id: "profile-facts", label: "profile facts" },
     { id: "mentorship-v2", label: "mentorship (individual)" },
     { id: "events", label: "events" },
+    { id: "challenges", label: "challenges" },
     { id: "verification", label: "verification" },
     { id: "talent-pool", label: "talent pool & platform" },
     { id: "earn", label: "earn with evolve" },
@@ -2838,6 +2840,7 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
         {activeTab === "talent-pool" && !isAnantAdmin && <TalentPoolTab />}
         {activeTab === "earn" && !isAnantAdmin && <EarnSubmissionsTab />}
         {activeTab === "companies" && !isAnantAdmin && <CompaniesTab />}
+        {activeTab === "challenges" && !isAnantAdmin && <ChallengesTab />}
         {/* manual access for off-platform payments / free grants — GrantAccessTab.jsx */}
         {activeTab === "grant-access" && !isAnantAdmin && <GrantAccessTab />}
         {activeTab === "platform-report" && !isAnantAdmin && <PlatformReportTab />}

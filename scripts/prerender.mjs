@@ -43,6 +43,7 @@ const SEED_ROUTES = [
   "/what-is-design",
   "/quiz",
   "/typetober",
+  "/challenges",
   "/terms",
   "/privacy",
 ];

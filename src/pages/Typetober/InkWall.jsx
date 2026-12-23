@@ -15,9 +15,10 @@ const prefersReducedMotion = () =>
  * short auto-played demo stroke hints at the interaction on first load.
  *
  * `heroRef` (the opaque hero panel above the canvas) is measured only to aim
- * the mobile demo stroke above it.
+ * the mobile demo stroke above it. `scrollable`: a finger drag still scrolls
+ * the page (used where the hero sits at the top of a longer page).
  */
-export default function InkWall({ heroRef }) {
+export default function InkWall({ heroRef, scrollable = false }) {
   const rootRef = useRef(null);
   const canvasRef = useRef(null);
   const lastRef = useRef(null);
@@ -154,7 +155,7 @@ export default function InkWall({ heroRef }) {
     <div
       ref={rootRef}
       className="absolute inset-0 overflow-hidden"
-      style={{ touchAction: "none", cursor: "crosshair" }}
+      style={{ touchAction: scrollable ? "pan-y" : "none", cursor: "crosshair" }}
       onPointerDown={(e) => {
         lastRef.current = null;
         handlePointer(e, true);

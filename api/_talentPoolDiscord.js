@@ -2,7 +2,8 @@
 // channel webhook: DISCORD_TALENT_POOL_WEBHOOK_URL (unset = skipped).
 // Called by op "talent_pool_joined" in api/admin.js, right after someone
 // joins (TalentPool.jsx apply()).
-// Email and resume are left out on purpose: they're in the admin tab.
+// The message carries the person's email and resume, so keep that channel
+// private to the team.
 // The leading underscore keeps Vercel from deploying this as a function.
 
 const SITE = (process.env.SITE_URL || "https://www.evolvedesign.academy").replace(/\/$/, "");
@@ -32,7 +33,7 @@ export async function announceTalentPoolJoin(db, userId) {
     .eq("id", userId)
     .eq("talent_pool_status", "approved")
     .is("talent_pool_notified_at", null)
-    .select("name, username, career_stage, designation, company, stream, school_name, design_area, location, portfolio_link, portfolio_file_url")
+    .select("name, email, username, career_stage, designation, company, stream, school_name, design_area, location, portfolio_link, portfolio_file_url, resume_link, resume_file_url")
     .maybeSingle();
   if (error) throw new Error(`talent pool notify: ${error.message}`);
   if (!p) return { sent: false };
@@ -42,6 +43,7 @@ export async function announceTalentPoolJoin(db, userId) {
     ? [p.designation, p.company].filter(Boolean).join(" at ")
     : [p.stream, p.school_name].filter(Boolean).join(", ");
   const fields = [
+    ["Email", p.email],
     [working ? "Work" : "Studies", role],
     ["Design area", p.design_area],
     ["Location", p.location]
@@ -50,6 +52,8 @@ export async function announceTalentPoolJoin(db, userId) {
     .map(([name, v]) => ({ name, value: clip(plain(v), 1000), inline: true }));
   const portfolio = webUrl(p.portfolio_link || p.portfolio_file_url);
   if (portfolio) fields.push({ name: "Portfolio", value: portfolio });
+  const resume = webUrl(p.resume_link || p.resume_file_url);
+  if (resume) fields.push({ name: "Resume", value: resume });
 
   try {
     const res = await fetch(url, {

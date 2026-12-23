@@ -23,12 +23,13 @@ export const CERT_TIERS = [
 ];
 
 /**
- * Which year's Typetober this page points at. It stays on this year through
- * November and December (voting and results), and only looks ahead to next
- * October once a new calendar year starts.
+ * Which year's Typetober this page points at. Fixed rather than "this year":
+ * the 2026 edition is a past challenge now (/challenges/typetober links to its
+ * gallery), and following the calendar would lock the gallery on 1 January.
+ * Change it when the next edition is announced.
  */
 export function getEventYear() {
-  return new Date().getFullYear();
+  return 2026;
 }
 
 /**

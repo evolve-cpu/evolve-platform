@@ -1128,6 +1128,8 @@ import { isAnant } from "./tenants/index.js";
 import { AnantThemeProvider } from "./context/AnantThemeContext.jsx";
 const SignIn = lazy(() => import("./pages/SignIn.jsx"));
 const Typetober = lazy(() => import("./pages/Typetober/Typetober.jsx"));
+const Challenges = lazy(() => import("./pages/Challenges/Challenges.jsx"));
+const ChallengeDetail = lazy(() => import("./pages/Challenges/ChallengeDetail.jsx"));
 const Payment = lazy(() => import("./pages/Payment.jsx"));
 const MentorshipSession = lazy(() => import("./pages/MentorshipSession.jsx"));
 const Terms = lazy(() => import("./pages/Terms.jsx"));
@@ -1388,6 +1390,8 @@ const AppLayout = () => {
     } else if (
       location.pathname === "/signin" ||
       location.pathname.startsWith("/typetober") ||
+      // the recap has its own "All challenges" button instead of the header
+      /^\/challenges\/typetober\/?$/.test(location.pathname) ||
       location.pathname === "/payment" ||
       location.pathname === "/mentorship-session" ||
       location.pathname === "/admin" ||
@@ -1805,6 +1809,8 @@ const AppLayout = () => {
             <Route path="/companies/app/*" element={<CompanyApp />} />
             {/* /typetober/:username/:letter[-n] are share links; one route so the page never remounts */}
             <Route path="/typetober/*" element={<Typetober />} />
+            <Route path="/challenges" element={<Challenges />} />
+            <Route path="/challenges/:slug" element={<ChallengeDetail />} />
             <Route path="/onboarding" element={<Onboarding />} />
             <Route path="/profile/:username" element={<PublicProfile />} />
             <Route path="/p/:username" element={<PublishedProfile />} />

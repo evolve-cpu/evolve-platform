@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 300" width="720" height="600"><rect width="360" height="300" fill="#DF0586"/><g fill="none" transform="rotate(-15 180 150)">
+<circle cx="180" cy="150" r="96" stroke="#FFD007" stroke-width="48" pathLength="8" stroke-dasharray="1 7"></circle>
+<circle cx="180" cy="150" r="96" stroke="#FF9A3D" stroke-width="48" pathLength="8" stroke-dasharray="1 7" transform="rotate(45 180 150)"></circle>
+<circle cx="180" cy="150" r="96" stroke="#EB5328" stroke-width="48" pathLength="8" stroke-dasharray="1 7" transform="rotate(90 180 150)"></circle>
+<circle cx="180" cy="150" r="96" stroke="#FF6FC4" stroke-width="48" pathLength="8" stroke-dasharray="1 7" transform="rotate(135 180 150)"></circle>
+<circle cx="180" cy="150" r="96" stroke="#A35BFB" stroke-width="48" pathLength="8" stroke-dasharray="1 7" transform="rotate(180 180 150)"></circle>
+<circle cx="180" cy="150" r="96" stroke="#3139FF" stroke-width="48" pathLength="8" stroke-dasharray="1 7" transform="rotate(225 180 150)"></circle>
+<circle cx="180" cy="150" r="96" stroke="#01F1D9" stroke-width="48" pathLength="8" stroke-dasharray="1 7" transform="rotate(270 180 150)"></circle>
+<circle cx="180" cy="150" r="96" stroke="#C2FD5C" stroke-width="48" pathLength="8" stroke-dasharray="1 7" transform="rotate(315 180 150)"></circle>
+<g stroke="#161616" stroke-width="3"><path d="M60 150H300M180 30V270M95.1 65.1L264.9 234.9M264.9 65.1L95.1 234.9"></path><circle cx="180" cy="150" r="120"></circle></g>
+</g>
+<circle cx="180" cy="150" r="72" fill="#FFD007" stroke="#161616" stroke-width="3"></circle>
+<path d="M120 150Q180 96 240 150Q180 204 120 150Z" fill="#fff" stroke="#161616" stroke-width="3"></path>
+<circle cx="180" cy="150" r="25" fill="#A35BFB" stroke="#161616" stroke-width="3"></circle>
+<circle cx="180" cy="150" r="11" fill="#161616"></circle></svg>

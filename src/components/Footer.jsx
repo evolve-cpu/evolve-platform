@@ -53,6 +53,7 @@ const Footer = ({ onContactClick }) => {
     { path: "/profile-creation", label: "Profile creation" },
     { path: "/grow", label: "Grow" },
     { path: "/events", label: "Events" },
+    { path: "/challenges", label: "Challenges" },
     { path: "/mentorship", label: "Mentorship" },
     { path: "/portfolio-review", label: "Portfolio review" },
     { path: "/earn-with-evolve", label: "Earn with evolve" },
