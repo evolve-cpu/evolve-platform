@@ -5,7 +5,7 @@
 //                         review_token. It's the page the Approve / Needs
 //                         changes buttons in the content@ email open
 //                         (src/pages/EarnReview.jsx, /earn-review/:id).
-//   • op "earn_decide"  — admins, from Admin → "talent pool & platform".
+//   • op "earn_decide"  — admins, from Admin → "earn with evolve".
 // Either way the creator gets an email with the outcome.
 //
 // review_token lives on earn_submissions (platform_earn_review.sql) and is

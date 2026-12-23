@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "../../supabaseClient";
+import { callAdminApi } from "../../supabaseAdminClient";
 import { Icon, Sheet, SheetClose, fmtSlot, isLink, withScheme, shortUrl } from "./ui";
 import { useDevFlags } from "./devFlags";
 
@@ -112,6 +113,8 @@ export function useTalentPool(user, setUser) {
     }
     if (error || data?.talent_pool_status !== "approved") throw new Error(error?.message || "Couldn't add you to the pool. Try again.");
     patchUser(data);
+    // tells the team on Discord; not awaited, joining doesn't depend on it
+    callAdminApi({ op: "talent_pool_joined" }).then((r) => r.error && console.warn("talent pool notify:", r.error.message));
   }
 
   async function book(newSlot) {

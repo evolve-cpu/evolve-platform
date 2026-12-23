@@ -5,7 +5,8 @@ import { AI_PROFILE_SETTING, setAppSettingLocally } from "../../lib/appSettings"
 /* Admin → "talent pool & platform" (platform_redesign_talent_pool.sql):
      1. platform switches — AI profile building on / off for users
      2. talent pool applications — approve (adds Network), reject with a reason
-     3. Earn with evolve submissions — approve / ask for changes
+   Admin → "earn with evolve" (EarnSubmissionsTab, same file: shared pieces):
+     Earn with evolve submissions — approve / ask for changes
    Writes go through supabaseAdmin (service role), which is what the
    profiles trigger requires for decisions. */
 
@@ -54,7 +55,6 @@ export default function TalentPoolTab() {
     <div className="flex flex-col gap-8">
       <PlatformSwitches />
       <PoolApplications />
-      <EarnSubmissions />
     </div>
   );
 }
@@ -281,7 +281,7 @@ function PoolApplications() {
   );
 }
 
-function EarnSubmissions() {
+export function EarnSubmissionsTab() {
   const [rows, setRows] = useState(null);
   const [people, setPeople] = useState({});
   const [filter, setFilter] = useState("review");

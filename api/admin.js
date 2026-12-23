@@ -36,6 +36,7 @@
 // Plus GET ?cron=platform-report: the weekly Discord post (vercel.json).
 //   anu_student_self    signed in → the caller's own anu_students row
 //   welcome_email       signed in → "Welcome to Evolve" to the caller, once
+//   talent_pool_joined  signed in → posts to Discord that the caller joined the talent pool, once (see _talentPoolDiscord.js)
 //   delete_account      signed in → deletes the caller's account, then "Sorry to see you go"
 //   community_feed      signed in → Discord posts for the Community tab (syncs if stale)
 //   review_profile_build signed in → builds a free-review invitee's AI profile from their review uploads
@@ -50,6 +51,7 @@ import { createClient } from "@supabase/supabase-js";
 import { sendEmail } from "./_sendEmail.js";
 import { firstNameOf, sendWelcomeEmail, sendGoodbyeEmail } from "./_lifecycleEmails.js";
 import { communityFeed } from "./_discordCommunity.js";
+import { announceTalentPoolJoin } from "./_talentPoolDiscord.js";
 import { grantAccess, revokeDemo, revokeGrant } from "./_manualGrant.js";
 import { buildPlatformReport } from "./_platformReport.js";
 import { buildWeeklyReports, postWeeklyReportToDiscord } from "./_platformDiscord.js";
@@ -312,6 +314,8 @@ export async function handleAdmin(body, req) {
   }
 
   if (op === "community_feed") return communityFeed(db);
+
+  if (op === "talent_pool_joined") return announceTalentPoolJoin(db, user.id);
 
   if (op === "review_profile_build") return reviewProfileBuild(db, user.id);
 

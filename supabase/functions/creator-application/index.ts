@@ -8,7 +8,7 @@
 //   "submission"     a post sent in for approval (earn_submissions row,
 //                    inserted by the browser). Emails content@ the details
 //                    and confirms to the person. Approval happens in
-//                    Admin → "talent pool & platform".
+//                    Admin → "earn with evolve".
 //   (none)           the old website form (/earn-with-evolve/apply) —
 //                    that page now redirects to /app/earn; kept so an
 //                    old open tab still submits.

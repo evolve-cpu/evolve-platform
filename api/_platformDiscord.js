@@ -1,6 +1,7 @@
 // Weekly platform report → Discord (#platform-analytics), through a channel
 // webhook: DISCORD_PLATFORM_REPORT_WEBHOOK_URL (unset = skipped).
-// Same numbers as the admin "platform report" tab (_platformReport.js),
+// Numbers from the admin "platform report" tab (_platformReport.js), minus
+// AI profiles created and verification requests (both turned off for users),
 // for the last full Monday–Sunday week (India time), with the week before
 // for comparison. Sent by the weekly cron (api/admin.js GET
 // ?cron=platform-report) or the tab's "Send to Discord" button.
@@ -91,16 +92,6 @@ export async function postWeeklyReportToDiscord({ week: r, prev: p }, opts = {})
     fields: [
       { name: "New accounts", value: `**${r.accounts.week}**${delta(r.accounts.week, p.accounts.week)}`, inline: true },
       {
-        name: "Profiles created",
-        value: `**${r.profilesCreated.week}**${delta(r.profilesCreated.week, p.profilesCreated.week)}`,
-        inline: true
-      },
-      {
-        name: "Asked for verification",
-        value: `**${r.verification.week}**${delta(r.verification.week, p.verification.week)}`,
-        inline: true
-      },
-      {
         name: "Interested in portfolio review",
         value: `**${r.portfolioReview.week}**${delta(r.portfolioReview.week, p.portfolioReview.week)}`,
         inline: true
@@ -126,8 +117,7 @@ export async function postWeeklyReportToDiscord({ week: r, prev: p }, opts = {})
       {
         name: "Totals so far",
         value: [
-          `${r.accounts.total} accounts · ${r.profilesCreated.total} profiles`,
-          `${r.verification.total} asked for verification`,
+          `${r.accounts.total} accounts`,
           `${r.portfolioReview.total} interested in portfolio review · ${r.mentorship.total} in mentorship`
         ].join("\n")
       }
