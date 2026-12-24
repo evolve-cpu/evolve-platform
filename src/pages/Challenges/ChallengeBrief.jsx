@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { paragraphs, parseColors } from "../../lib/challenges";
 import { RaysHero, SmartLink } from "./shared";
 
@@ -11,36 +11,60 @@ function ExampleHead({ prompt, className }) {
   );
 }
 
+/** One example: picture, colours, reason and credit. */
+function Example({ ex, label }) {
+  const colors = parseColors(ex.colors);
+  return (
+    <div className="ch-slide" role="group" aria-roledescription="slide" aria-label={label}>
+      <div className="ch-frame">
+        <img src={ex.image_url} alt={ex.alt || ""} />
+      </div>
+      <div className="ch-ex-body">
+        {colors.length > 0 && (
+          <div className="ch-chips">
+            {colors.map((c) => (
+              <span key={c} className="ch-chip">
+                <i style={{ background: c }} />
+                {c}
+              </span>
+            ))}
+          </div>
+        )}
+        {ex.text && <p>{ex.text}</p>}
+        {ex.credit && (
+          <p className="ch-credit">
+            {ex.credit_url ? <SmartLink to={ex.credit_url}>Credits: {ex.credit}</SmartLink> : <>Credits: {ex.credit}</>}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The slides sit side by side in a scroll-snap row, so phones swipe them
+ *  natively; the dots scroll the same row. */
 function Examples({ prompt, items }) {
   const [i, setI] = useState(0);
-  const ex = items[i] || items[0];
-  const colors = parseColors(ex.colors);
+  const track = useRef(null);
+
+  const onScroll = (e) => {
+    const { scrollLeft, clientWidth } = e.currentTarget;
+    if (clientWidth) setI(Math.min(items.length - 1, Math.max(0, Math.round(scrollLeft / clientWidth))));
+  };
+  const show = (k) => {
+    const el = track.current;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ left: k * el.clientWidth, behavior: still ? "auto" : "smooth" });
+  };
+
   return (
     <div className="ch-ex">
       <ExampleHead prompt={prompt} />
       <div role="group" aria-roledescription="carousel" aria-label="Submission examples">
-        <div aria-live="polite">
-          <div className="ch-frame">
-            <img src={ex.image_url} alt={ex.alt || ""} />
-          </div>
-          <div className="ch-ex-body">
-            {colors.length > 0 && (
-              <div className="ch-chips">
-                {colors.map((c) => (
-                  <span key={c} className="ch-chip">
-                    <i style={{ background: c }} />
-                    {c}
-                  </span>
-                ))}
-              </div>
-            )}
-            {ex.text && <p>{ex.text}</p>}
-            {ex.credit && (
-              <p className="ch-credit">
-                {ex.credit_url ? <SmartLink to={ex.credit_url}>Credits: {ex.credit}</SmartLink> : <>Credits: {ex.credit}</>}
-              </p>
-            )}
-          </div>
+        <div ref={track} className="ch-slides" onScroll={onScroll}>
+          {items.map((ex, k) => (
+            <Example key={k} ex={ex} label={`${k + 1} of ${items.length}`} />
+          ))}
         </div>
         {items.length > 1 && (
           <div className="ch-cdots">
@@ -52,7 +76,7 @@ function Examples({ prompt, items }) {
                 aria-label={`Show example ${k + 1}`}
                 aria-current={k === i}
                 data-cta="web_challenge_example_dot"
-                onClick={() => setI(k)}
+                onClick={() => show(k)}
               />
             ))}
           </div>

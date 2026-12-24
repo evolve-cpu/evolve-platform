@@ -74,6 +74,9 @@
 .ch-ex-body { padding: 22px 24px 20px; display: flex; flex-direction: column; gap: 14px; font-size: 18px; line-height: 26px; }
 .ch-ex-body h3 { font-size: 28px; line-height: 34px; letter-spacing: -0.3px; }
 .ch-tag { font-weight: 700; font-size: 13px; line-height: 18px; letter-spacing: 0.08em; text-transform: uppercase; }
+.ch-slides { display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
+.ch-slides::-webkit-scrollbar { display: none; }
+.ch-slide { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
 .ch-frame { border: solid #161616; border-width: 2px 0; }
 .ch-frame img { display: block; width: 100%; aspect-ratio: 9 / 7; object-fit: cover; }
 .ch-chips { display: flex; gap: 10px; flex-wrap: wrap; }
