@@ -24,6 +24,7 @@
 //   revoke_grant        Evolve admins → undoes one manual grant (Recent manual grants list)
 //   platform_report     Evolve admins → visits, sign-ups, activity, exploration (see _platformReport.js)
 //   platform_report_discord Evolve admins → posts last week's report to Discord now (see _platformDiscord.js)
+//   product_update_post Evolve admins → posts one product update to Discord, once (see _productUpdatesDiscord.js)
 //   platform_journeys   Evolve admins → funnel, entry/exit pages, paths, recent sessions (see _platformJourneys.js)
 //   platform_user_journey Evolve admins → one user's sessions, step by step
 //   platform_users      Evolve admins → every user: source, sign-up, journey, time, segment (see _platformUsers.js)
@@ -54,6 +55,7 @@ import { communityFeed } from "./_discordCommunity.js";
 import { announceTalentPoolJoin } from "./_talentPoolDiscord.js";
 import { grantAccess, revokeDemo, revokeGrant } from "./_manualGrant.js";
 import { buildPlatformReport } from "./_platformReport.js";
+import { postProductUpdate } from "./_productUpdatesDiscord.js";
 import { buildWeeklyReports, postWeeklyReportToDiscord } from "./_platformDiscord.js";
 import { buildJourneyReport, buildUserJourney } from "./_platformJourneys.js";
 import { buildUserAnalytics } from "./_platformUsers.js";
@@ -435,6 +437,15 @@ export async function handleAdmin(body, req) {
   if (op === "platform_report_discord") {
     if (who.role !== "evolve") throw new HttpError(403, "Evolve admins only");
     return postWeeklyReportToDiscord(await buildWeeklyReports(db));
+  }
+
+  if (op === "product_update_post") {
+    if (who.role !== "evolve") throw new HttpError(403, "Evolve admins only");
+    try {
+      return await postProductUpdate(db, body.id, who.email);
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
   }
 
   if (op === "coupon_issue" || op === "coupon_delete") {

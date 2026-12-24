@@ -12,6 +12,8 @@ import VerificationTab from "./VerificationTab";
 import TalentPoolTab, { EarnSubmissionsTab } from "./TalentPoolTab";
 import CompaniesTab from "./CompaniesTab";
 import ChallengesTab from "./ChallengesTab";
+import ProductUpdatesTab from "./ProductUpdatesTab";
+import { downloadCSV } from "./csv";
 import GrantAccessTab from "./GrantAccessTab";
 import TypetoberReportTab from "./TypetoberReportTab";
 import TypetoberCouponsTab from "./TypetoberCouponsTab";
@@ -91,31 +93,6 @@ const fmtDate = (d) =>
         year: "numeric"
       })
     : "—";
-
-function downloadCSV(filename, rows) {
-  if (!rows.length) return;
-  const headers = Object.keys(rows[0]);
-  const escape = (v) => {
-    // Prefix with a tab so Excel treats the cell as plain text, not a date/number
-    const s = String(v ?? "").replace(/"/g, '""');
-    return s.includes(",") || s.includes('"') || s.includes("\n")
-      ? `"${s}"`
-      : s;
-  };
-  const lines = [
-    headers.join(","),
-    ...rows.map((r) => headers.map((h) => escape(r[h])).join(","))
-  ];
-  const blob = new Blob(["\uFEFF" + lines.join("\n")], {
-    type: "text/csv;charset=utf-8;"
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 function KpiCard({ label, value, sub, accent = Y }) {
   return (
@@ -1607,6 +1584,7 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
     { id: "mentorship-v2", label: "mentorship (individual)" },
     { id: "events", label: "events" },
     { id: "challenges", label: "challenges" },
+    { id: "product-updates", label: "product updates" },
     { id: "verification", label: "verification" },
     { id: "talent-pool", label: "talent pool & platform" },
     { id: "earn", label: "earn with evolve" },
@@ -2841,6 +2819,7 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
         {activeTab === "earn" && !isAnantAdmin && <EarnSubmissionsTab />}
         {activeTab === "companies" && !isAnantAdmin && <CompaniesTab />}
         {activeTab === "challenges" && !isAnantAdmin && <ChallengesTab />}
+        {activeTab === "product-updates" && !isAnantAdmin && <ProductUpdatesTab />}
         {/* manual access for off-platform payments / free grants — GrantAccessTab.jsx */}
         {activeTab === "grant-access" && !isAnantAdmin && <GrantAccessTab />}
         {activeTab === "platform-report" && !isAnantAdmin && <PlatformReportTab />}
