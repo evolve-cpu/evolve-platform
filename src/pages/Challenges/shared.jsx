@@ -48,7 +48,7 @@ export function BackLink({ to }) {
   );
 }
 
-/** Yellow rays hero, one screen tall, shared by the list and every challenge page. */
+/** Yellow rays hero, about two thirds of a screen tall, shared by the list and every challenge page. */
 export function RaysHero({ children }) {
   return (
     <section className="ch-hero">

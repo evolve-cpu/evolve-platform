@@ -17,8 +17,9 @@
 .ch-lead { font-size: clamp(18px, 1.6vw, 22px); line-height: 1.45; margin-top: 16px; }
 
 /* hero */
-/* one full screen; svh so phone browser bars don't push it past the fold */
-.ch-hero { position: relative; overflow: hidden; display: flex; min-height: 100vh; min-height: 100svh; }
+/* about two thirds of the screen, so the next section shows above the fold;
+   svh so phone browser bars don't change that */
+.ch-hero { position: relative; overflow: hidden; display: flex; min-height: 68vh; min-height: 68svh; }
 .ch-rays { position: absolute; left: 50%; bottom: -200px; width: 4000px; max-width: none; height: 4002px; margin-left: -2000px; pointer-events: none; }
 .ch-hero-in { position: relative; padding-top: 112px; padding-bottom: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 .ch-eyebrow { font-weight: 700; font-size: clamp(16px, 1.2vw, 20px); letter-spacing: 0.02em; margin-bottom: 16px; }
@@ -126,7 +127,7 @@
 /* recap */
 .ch-dark { background: #000; color: #f4f4f4; }
 .ch-dark .ch-hero { color: #161616; }
-.ch-tt-hero { position: relative; height: 100vh; height: 100svh; min-height: 620px; background: #000; }
+.ch-tt-hero { position: relative; height: 80vh; height: 80svh; min-height: 660px; background: #000; }
 .ch-recap-top { padding-top: 40px; }
 .ch-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 28px; background: #ffd007; color: #161616; border-radius: 28px; padding: 32px 36px; }
 .ch-facts dt { font-weight: 800; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: #df0586; }
