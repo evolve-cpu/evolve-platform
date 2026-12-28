@@ -1,0 +1,77 @@
+/* Earn with evolve: bank details (bank.jsx) and the approved post page
+   (EarnPost.jsx), from "evolve_earn and challenges.html" + "_desktop". */
+
+/* ── bank details ───────────────────────────────────────────────────── */
+.evx-bk-card { margin: 0 0 14px; padding: 16px; border: 1px solid rgba(255, 208, 7, 0.45); border-radius: 16px; background: rgba(255, 208, 7, 0.07); }
+.evx-bk-card b { display: block; font: 800 16px/1.3 var(--display); color: #fff; }
+.evx-bk-card p { margin: 4px 0 12px; font-size: 14px; line-height: 20px; color: #d6d6d9; }
+.evx-bk-card button { flex: none; padding: 10px 18px; border: 0; border-radius: 10px; background: var(--yellow); color: #161616; font: 800 14px var(--display); cursor: pointer; }
+.evx-bk-card.ok { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-color: var(--line); background: var(--card); }
+.evx-bk-card.ok p { flex: 1; min-width: 0; margin: 0; font-size: 13.5px; color: var(--grey); }
+.evx-bk-card.ok b { display: inline; font: 700 13.5px var(--body); }
+.evx-bk-card button.lnk { padding: 4px 2px; background: none; color: #fff; font: 700 13.5px var(--body); text-decoration: underline; text-underline-offset: 3px; }
+.evx-bk-lead { margin: 0 0 18px !important; font-size: 14px; line-height: 20px; color: var(--grey); }
+.evx-bk-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.evx-bk-grid .evx-label { margin-top: 0; }
+.evx-bk-grid .evx-input { margin-bottom: 0; }
+.evx-bk-grid .evx-err { margin-top: 6px; }
+.evx-bk-seg { display: flex; gap: 28px; }
+.evx-bk-seg label { display: flex; align-items: center; gap: 10px; padding: 6px 0; color: var(--grey); font: 700 15px var(--body); cursor: pointer; }
+.evx-bk-seg label:has(:checked) { color: #fff; }
+.evx-bk-seg input { width: 18px; height: 18px; margin: 0; accent-color: var(--yellow); }
+.evx-bk .evx-note { margin-top: 14px; }
+.evx-bk-foot { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 18px; }
+.evx-bk-foot .evx-btn { width: 100%; }
+.evx-bk-foot .rm { padding: 6px; border: 0; background: none; color: var(--error); font: 700 14px var(--body); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+.evd .evx-bk-card { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin: 0 0 8px; padding: 20px 24px; border-radius: 20px; }
+.evd .evx-bk-card b { font-size: 19px; }
+.evd .evx-bk-card p { margin: 4px 0 0; font-size: 16px; line-height: 23px; }
+.evd .evx-bk-card button { padding: 12px 22px; border-radius: 12px; font-size: 15px; }
+.evd .evx-bk-card.ok { padding: 14px 20px; }
+.evd .evx-bk-card.ok p { margin: 0; font-size: 15px; }
+.evd .evx-bk-card.ok b { font-size: 15px; }
+.evd .evx-bk-card button.lnk { padding: 4px 2px; }
+.evd .evx-bk-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.evd .evx-bk-grid .full { grid-column: 1 / -1; }
+.evd .evx-bk-foot { flex-direction: row-reverse; justify-content: space-between; margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--line); }
+.evd .evx-bk-foot .evx-btn { width: auto; }
+
+/* ── one approved post ──────────────────────────────────────────────── */
+.evx-post-body { padding: 18px 20px 24px; }
+.evx-post-body .evx-earn-tabs { margin: 4px 0 18px; }
+.evx-post-note { margin: 0 0 14px !important; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); font-size: 14px; line-height: 1.5; color: #d6d6d9; white-space: pre-wrap; }
+.evx-post-note b { display: block; margin-bottom: 2px; font-size: 12.5px; color: var(--grey); }
+.evx-post-lead { margin: 0 0 12px !important; font-size: 14px; line-height: 20px; color: var(--grey); }
+.evx-post-row { display: flex; gap: 8px; }
+.evx-post-row .evx-input { flex: 1; min-width: 0; }
+.evx-post-row button { flex: none; padding: 0 18px; border: 1px solid var(--line-strong); border-radius: 12px; background: none; color: #fff; font: 700 14px var(--display); cursor: pointer; }
+.evx-post-row button:disabled { opacity: 0.4; cursor: default; }
+.evx-post-link { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 9px 9px 9px 14px; border-radius: 12px; background: var(--card); font-size: 14px; }
+.evx-post-link span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.evx-post-link button { display: flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.08); color: #cfcfcf; cursor: pointer; }
+.evx-post-link svg { width: 14px; height: 14px; }
+.evx-post .send { margin-top: 22px; }
+.evx-tl { position: relative; margin: 18px 0 0; padding: 0 0 0 24px; list-style: none; }
+.evx-tl::before { content: ""; position: absolute; left: 5px; top: 8px; bottom: 8px; width: 2px; background: var(--line-strong); }
+.evx-tl li { position: relative; padding: 0 0 22px; }
+.evx-tl li:last-child { padding-bottom: 0; }
+.evx-tl li::before { content: ""; position: absolute; left: -24px; top: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--card); border: 2px solid var(--yellow); }
+.evx-tl li.ok::before { border-color: var(--ok); }
+.evx-tl b { display: block; font-size: 15px; }
+.evx-tl small { display: block; margin-top: 1px; font-size: 12.5px; color: var(--grey); }
+.evx-tl li > a { display: block; margin-top: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; color: var(--yellow); }
+.evx-tl .evx-link { margin-top: 6px; }
+.evx-tl .th { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.evx-tl .th img { display: block; width: 64px; height: 84px; object-fit: cover; border-radius: 8px; }
+
+.evd .evx-post { max-width: 760px; }
+.evd .evx-post .evx-head { gap: 10px; }
+.evd .evx-post .evx-head .evx-back { display: flex; }
+.evd .evx-post .evx-head h2 { font-size: 36px; line-height: 40px; letter-spacing: -1px; }
+.evd .evx-post-body { padding: 18px 0 48px; }
+.evd .evx-post-lead { font-size: 16px; line-height: 24px; }
+.evd .evx-post-row { gap: 12px; }
+.evd .evx-post .evx-thumbs { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }
+.evd .evx-post .send { min-width: 200px; margin-top: 28px; }
+@media (max-width: 980px) { .evd .evx-bk-card { gap: 16px; } }

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { DEV_TOOLS, resetDevFlags, setDevFlag, useDevFlags } from "./devFlags";
 
 /* Localhost-only "Test flows" panel. Every switch is a front-end
@@ -7,7 +8,9 @@ import { DEV_TOOLS, resetDevFlags, setDevFlag, useDevFlags } from "./devFlags";
 const GROUPS = [
   ["pool", "Talent pool", [[null, "Real"], ["none", "Not applied"], ["review", "Under review"], ["approved", "Approved"], ["rejected", "Not approved"]]],
   ["ai", "AI profile", [[null, "Real"], ["on", "On"], ["off", "Off"]]],
-  ["earn", "Earn program", [[null, "Real"], ["out", "Not joined"], ["in", "Joined"]]]
+  ["earn", "Earn program", [[null, "Real"], ["out", "Not joined"], ["in", "Joined"]]],
+  ["earnPost", "Earn post", [[null, "Real"], ["none", "Nothing sent"], ["review", "Under review"], ["approved", "Approved"], ["rejected", "Needs changes"]]],
+  ["bank", "Bank details", [[null, "Real"], ["none", "Not added"], ["added", "Added"]]]
 ];
 
 const s = {
@@ -23,6 +26,7 @@ const s = {
 export default function DevPanel({ user }) {
   const flags = useDevFlags();
   const [open, setOpen] = useState(false);
+  const navigate = useNavigate();
   if (!DEV_TOOLS) return null;
   const active = Object.keys(flags).filter((k) => !["tour", "welcome"].includes(k)).length;
 
@@ -66,6 +70,25 @@ export default function DevPanel({ user }) {
           <button type="button" style={s.wide} onClick={() => setDevFlag("tour", Date.now())}>
             Earn welcome + tour (open Earn)
           </button>
+          <button
+            type="button"
+            style={s.wide}
+            onClick={() => {
+              setDevFlag("earnPost", "approved");
+              setDevFlag("bank", "none");
+              navigate("/app/earn?post=test-1");
+            }}
+          >
+            Approved post, no bank details yet
+          </button>
+          <p style={s.label}>Go to</p>
+          <div style={s.row}>
+            {[["Earn", "/app/earn"], ["Challenges", "/app/challenges"], ["Past", "/app/challenges?tab=past"], ["Settings", "/app/settings"]].map(([l, to]) => (
+              <button key={l} type="button" style={s.btn(false)} onClick={() => navigate(to)}>
+                {l}
+              </button>
+            ))}
+          </div>
           <button type="button" style={{ ...s.wide, color: "#FF355B" }} onClick={resetDevFlags}>
             Reset everything to real
           </button>

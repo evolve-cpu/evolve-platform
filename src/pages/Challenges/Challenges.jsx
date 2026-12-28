@@ -2,7 +2,7 @@ import { useMemo, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import SEO from "../../components/SEO";
 import { monthAndYear, useChallenges } from "../../lib/challenges";
-import { Arrow, RaysHero } from "./shared";
+import { Arrow, LETTER_TILES, RaysHero } from "./shared";
 import { PastSkeleton, UpcomingSkeleton } from "./Skeletons";
 import "./challenges.css";
 
@@ -14,24 +14,14 @@ const TABS = [
   { id: "past", label: "Past" }
 ];
 
-// Typetober's card is an alphabet instead of a picture
-const TILES = [
-  ["#FFD007", "#DF0586"], ["#C2FD5C", "#DF0586"], ["#01F1D9", "#161616"], ["#DF0586", "#FFD007"],
-  ["#161616", "#C2FD5C"], ["#FFE470", "#7A45BB"], ["#A35BFB", "#161616"], ["#EB5328", "#161616"]
-];
-
 function LetterGrid() {
   return (
     <div className="ch-letters" aria-hidden="true">
-      {"ABCDEFGHIJKLMNOPQRSTUVWXYZ&!".split("").map((ch, i) => {
-        // shift every row so the same colour never sits on top of itself
-        const [background, color] = TILES[(i + Math.floor(i / 7) * 3) % TILES.length];
-        return (
-          <span key={ch} style={{ background, color }}>
-            {ch}
-          </span>
-        );
-      })}
+      {LETTER_TILES.map(({ letter, background, color }) => (
+        <span key={letter} style={{ background, color }}>
+          {letter}
+        </span>
+      ))}
     </div>
   );
 }

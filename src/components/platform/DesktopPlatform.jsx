@@ -14,7 +14,9 @@ import { Avatar, Confirm, PageHead } from "./ui";
 import { useTalentPool } from "./TalentPool";
 import ProfileHome from "./ProfileHome";
 import EventsView from "./EventsView";
+import ChallengesView from "./ChallengesView";
 import EarnView from "./EarnView";
+import { maskedAccount, useBank } from "./bank";
 import NetworkView from "./NetworkView";
 import SettingsView from "./SettingsView";
 import DevPanel from "./DevPanel";
@@ -26,8 +28,8 @@ import "./desktop.css";
 /**
  * The signed-in platform on tablets and desktops (≥ 768px), per the
  * Dec 2026 desktop design ("UI Update Desktop design.html"): a top bar
- * (logo · My profile · Events · Community · Earn · Network · account
- * menu) over wide pages. It reuses the phone views with `desktop` set;
+ * (logo · My profile · Events · Community · Challenges · Network · account
+ * menu, which also holds Earn with evolve and Bank details) over wide pages. It reuses the phone views with `desktop` set;
  * desktop.css (scoped to .evd) turns them into the wide layout.
  * PublicProfile.jsx still owns the URL, the trial / membership pop-ups and
  * the account actions, exactly as for MobilePlatform.
@@ -41,6 +43,7 @@ export default function DesktopPlatform({ appView, evolveReview, mentorshipEnrol
   const aiSetting = useAppSetting(AI_PROFILE_SETTING) === true;
   const aiEnabled = dev.ai ? dev.ai === "on" : aiSetting;
   const pool = useTalentPool(user, setUser);
+  const bank = useBank(user, true);
   const approved = pool.status === "approved";
 
   const isAccount = appView.programme === "account-menu" || appView.programme === "account";
@@ -65,7 +68,7 @@ export default function DesktopPlatform({ appView, evolveReview, mentorshipEnrol
 
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [tab, programme, appView.eventSlug]);
+  }, [tab, programme, appView.eventSlug, appView.challengeSlug]);
 
   const go = (path) => navigate(path);
   const toProfile = () => go("/app/profile");
@@ -102,7 +105,7 @@ export default function DesktopPlatform({ appView, evolveReview, mentorshipEnrol
     ["profile", "My profile", "/app/profile"],
     ["events", "Events", "/app/events"],
     ["community", "Community", "/app/community"],
-    ["earn", "Earn", "/app/earn"],
+    ["challenges", "Challenges", "/app/challenges"],
     ["network", "Network", "/app/network"]
   ];
 
@@ -121,7 +124,6 @@ export default function DesktopPlatform({ appView, evolveReview, mentorshipEnrol
                 key={key}
                 type="button"
                 data-cta={`app_tab_${key}`}
-                data-tour={key === "earn" ? "nav-earn" : undefined}
                 className={`${on ? "on" : ""}${key === "network" && cel.arrive ? " pop" : ""}`}
                 aria-current={on ? "page" : undefined}
                 onClick={() => {
@@ -135,7 +137,7 @@ export default function DesktopPlatform({ appView, evolveReview, mentorshipEnrol
           })}
         </nav>
         <div className="evd-amenu" ref={menuRef}>
-          <button type="button" className="evd-ava" aria-label="Account menu" aria-haspopup="true" aria-expanded={menu} data-cta="app_account_menu" onClick={() => setMenu((m) => !m)}>
+          <button type="button" className="evd-ava" aria-label="Account menu" data-tour="nav-earn" aria-haspopup="true" aria-expanded={menu} data-cta="app_account_menu" onClick={() => setMenu((m) => !m)}>
             <Avatar user={user} />
           </button>
           <TrialClockBadge size={16} ending={access.phase === "ended" && access.mode === "payg"} onClick={membership.openTrialStatus} className="clock" />
@@ -144,6 +146,13 @@ export default function DesktopPlatform({ appView, evolveReview, mentorshipEnrol
               <b>{user.name || "evolve designer"}</b>
               <small>{user.email}</small>
               <hr />
+              <button type="button" role="menuitem" data-cta="app_account_earn" onClick={() => (setMenu(false), go("/app/earn"))}>
+                Earn with evolve
+              </button>
+              <button type="button" role="menuitem" data-cta="app_account_bank" onClick={() => (setMenu(false), bank.edit())}>
+                Bank details
+                <small>{bank.details ? maskedAccount(bank.details) : "Add to receive rewards"}</small>
+              </button>
               <button type="button" role="menuitem" onClick={() => (setMenu(false), go("/app/settings"))}>
                 Account details
               </button>
@@ -208,14 +217,17 @@ export default function DesktopPlatform({ appView, evolveReview, mentorshipEnrol
             </div>
           </>
         )}
-        {tab === "earn" && <EarnView desktop user={user} setUser={setUser} onBack={toProfile} />}
+        {tab === "earn" && <EarnView desktop user={user} setUser={setUser} bank={bank} onBack={() => go("/app/settings")} />}
+        {tab === "challenges" && <ChallengesView desktop slug={appView.challengeSlug} onBack={toProfile} />}
         {tab === "network" && approved && <NetworkView desktop user={user} setUser={setUser} pool={pool} onBack={toProfile} />}
         {tab === "settings" && (
           <SettingsView
             user={user}
             setUser={setUser}
             pool={pool}
+            bank={bank}
             onBack={toProfile}
+            onEarn={() => go("/app/earn")}
             onInvoices={() => go("/app/account/invoice")}
             onLogOut={() => setConfirm("logout")}
             onDeleteAccount={() => setConfirm("delete")}
@@ -224,6 +236,7 @@ export default function DesktopPlatform({ appView, evolveReview, mentorshipEnrol
       </main>
 
       <CelebrateSheet cel={cel} />
+      {bank.ui}
 
       {confirm === "logout" && (
         <Confirm

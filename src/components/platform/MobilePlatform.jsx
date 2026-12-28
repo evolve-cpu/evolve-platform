@@ -11,7 +11,9 @@ import { Confirm, Icon, PageHead } from "./ui";
 import { useTalentPool } from "./TalentPool";
 import ProfileHome from "./ProfileHome";
 import EventsView from "./EventsView";
+import ChallengesView from "./ChallengesView";
 import EarnView from "./EarnView";
+import { useBank } from "./bank";
 import NetworkView from "./NetworkView";
 import SettingsView from "./SettingsView";
 import DevPanel from "./DevPanel";
@@ -28,7 +30,8 @@ import "./platform.css";
  *   /app/profile   my profile (journey, level up, talent pool)
  *   /app/events    events, /app/events/:slug one event
  *   /app/community community
- *   /app/earn      earn with evolve
+ *   /app/challenges challenges, /app/challenges/:slug one challenge
+ *   /app/earn      earn with evolve (opened from settings)
  *   /app/network   network — only once approved into the talent pool
  *   /app/settings  settings (the ☰ in the profile header)
  *   /app/grow/portfolio-review, /app/grow/mentorship, /app/account/invoice
@@ -40,6 +43,7 @@ export default function MobilePlatform({ appView, evolveReview, mentorshipEnroll
   const aiSetting = useAppSetting(AI_PROFILE_SETTING) === true;
   const aiEnabled = dev.ai ? dev.ai === "on" : aiSetting;
   const pool = useTalentPool(user, setUser);
+  const bank = useBank(user);
   const approved = pool.status === "approved";
 
   const programme = appView.programme === "account-menu" || appView.programme === "account" ? null : appView.programme;
@@ -64,7 +68,7 @@ export default function MobilePlatform({ appView, evolveReview, mentorshipEnroll
 
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [tab, programme, appView.eventSlug]);
+  }, [tab, programme, appView.eventSlug, appView.challengeSlug]);
 
   const [eventsInitial, setEventsInitial] = useState({ tab: "upcoming", attended: false, key: 0 });
   const go = (path) => navigate(path);
@@ -88,7 +92,7 @@ export default function MobilePlatform({ appView, evolveReview, mentorshipEnroll
     ["profile", "My profile", Icon.navProfile, "/app/profile"],
     ["events", "Events", Icon.navEvents, "/app/events"],
     ["community", "Community", Icon.navCommunity, "/app/community"],
-    ["earn", "Earn", Icon.navEarn, "/app/earn"],
+    ["challenges", "Challenges", Icon.navChallenges, "/app/challenges"],
     ["network", "Network", Icon.navNetwork, "/app/network"]
   ];
 
@@ -137,14 +141,17 @@ export default function MobilePlatform({ appView, evolveReview, mentorshipEnroll
             </div>
           </>
         )}
-        {tab === "earn" && <EarnView user={user} setUser={setUser} onBack={toProfile} />}
+        {tab === "earn" && <EarnView user={user} setUser={setUser} bank={bank} onBack={() => go("/app/settings")} />}
+        {tab === "challenges" && <ChallengesView slug={appView.challengeSlug} onBack={toProfile} />}
         {tab === "network" && approved && <NetworkView user={user} setUser={setUser} pool={pool} onBack={toProfile} />}
         {tab === "settings" && (
           <SettingsView
             user={user}
             setUser={setUser}
             pool={pool}
+            bank={bank}
             onBack={toProfile}
+            onEarn={() => go("/app/earn")}
             onInvoices={() => go("/app/account/invoice")}
             onLogOut={() => setConfirm("logout")}
             onDeleteAccount={() => setConfirm("delete")}
@@ -154,13 +161,13 @@ export default function MobilePlatform({ appView, evolveReview, mentorshipEnroll
         <nav className="evx-nav" aria-label="Platform">
           {NAV.map(([key, label, Ico, path]) => {
             const isNet = key === "network";
-            const on = tab === key || (tab === "settings" && key === "profile");
+            const on = tab === key || (["settings", "earn"].includes(tab) && key === "profile");
             return (
               <button
                 key={key}
                 type="button"
                 data-cta={`app_tab_${key}`}
-                data-tour={key === "earn" ? "nav-earn" : undefined}
+                data-tour={key === "profile" ? "nav-earn" : undefined}
                 className={`${on ? "on" : ""}${isNet ? ` net${approved ? " shown" : ""}${arrive ? " arrive" : ""}` : ""}`}
                 aria-current={on ? "page" : undefined}
                 aria-hidden={isNet && !approved ? true : undefined}
@@ -178,6 +185,7 @@ export default function MobilePlatform({ appView, evolveReview, mentorshipEnroll
         </nav>
 
         <CelebrateSheet cel={cel} />
+        {bank.ui}
 
         {confirm === "logout" && (
           <Confirm

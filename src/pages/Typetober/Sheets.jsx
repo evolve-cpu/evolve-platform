@@ -178,7 +178,15 @@ function EmailSignIn({ onBack }) {
   );
 }
 
-export function AuthSheet({ open, onClose }) {
+// the sign-in sheet says what signing in gets you right now
+const AUTH_COPY = {
+  closed: ["See the gallery", "The challenge is over, but every letter is still here. Sign in to explore the community’s work, A to Z."],
+  voting: ["Vote for your favourites", "Submissions are in. Sign in to see every letter and vote for the ones you love."]
+};
+const JOIN_COPY = ["Join the challenge", "Sign in to submit your letters, upload in bulk and collect certificates."];
+
+export function AuthSheet({ open, onClose, phase }) {
+  const [title, text] = AUTH_COPY[phase] || JOIN_COPY;
   const [loading, setLoading] = useState("");
   const [error, setError] = useState("");
   const [emailMode, setEmailMode] = useState(false);
@@ -198,11 +206,10 @@ export function AuthSheet({ open, onClose }) {
   return (
     <SheetShell open={open} onClose={onClose}>
       <h2 className="text-[28px] md:text-[34px] font-extrabold leading-tight mr-8">
-        Join the challenge
+        {title}
       </h2>
       <p className="text-white/60 mt-2 text-[15px] leading-snug">
-        Sign in to submit your letters, upload in bulk and collect
-        certificates.
+        {text}
       </p>
 
       {emailMode ? (

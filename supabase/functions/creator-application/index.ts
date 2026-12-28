@@ -396,7 +396,7 @@ async function platformJoin(req: Request, body: Record<string, unknown>) {
     blocks: [
       `Hi ${first},`,
       "You’re in the <b>evolve creator program</b>. Here’s how it works:",
-      "<b>1. Use evolve.</b> Try a session, a review, mentorship or a challenge.<br><b>2. Send us your post</b> from the Earn tab before you publish it. We review it within 7 days.<br><b>3. Post it</b> within 30 days of approval and tag evolve.<br><b>4. Get rewarded</b> within 7 days of approval.",
+      "<b>1. Use evolve.</b> Try a session, a review, mentorship or a challenge.<br><b>2. Send us your post</b> from Earn with evolve, in your account settings, before you publish it. We review it within 7 days.<br><b>3. Post it</b> within 30 days of approval and tag evolve.<br><b>4. Get rewarded</b> within 7 days of approval.",
       "Honest beats polished, and it doesn’t have to be positive. Questions? Just reply to this email.",
       button(`${SITE}/app/earn`, "Send your first post")
     ]

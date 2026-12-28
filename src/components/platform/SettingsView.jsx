@@ -2,16 +2,18 @@ import { useState } from "react";
 import { supabase } from "../../supabaseClient";
 import { useMembership, trialBannerCopy } from "../membership/MembershipProvider";
 import { Avatar, Icon, PageHead, FullPage, Sheet, SheetClose } from "./ui";
+import { maskedAccount } from "./bank";
 import { AddFileSheet, fileLabel } from "./TalentPool";
 
-/* Settings — the ☰ in the profile header. Personal details, files, plan,
+/* Settings — the ☰ in the profile header. Personal details, files, Earn with
+   evolve and the bank details its rewards go to, plan,
    invoices, help, log out / delete. */
 
 const AREAS = ["UX/UI design", "Product design", "Graphic design", "Brand design", "Illustration", "Motion design", "Service design", "Design research", "Other"];
 const YEARS_OF_STUDY = ["1st year", "2nd year", "3rd year", "4th year", "5th year", "In school"];
 const YEARS = ["Less than 1", "1", "2", "3", "4", "5", "6", "7", "8+"];
 
-export default function SettingsView({ user, setUser, pool, onBack, onInvoices, onLogOut, onDeleteAccount }) {
+export default function SettingsView({ user, setUser, pool, bank, onBack, onEarn, onInvoices, onLogOut, onDeleteAccount }) {
   const membership = useMembership();
   const [edit, setEdit] = useState(null); // name | phone | location | details | email | photo
   const [adding, setAdding] = useState(null);
@@ -61,6 +63,10 @@ export default function SettingsView({ user, setUser, pool, onBack, onInvoices, 
       <p className="evx-group">My files</p>
       {row("portfolio", <Icon.portfolio />, pool.sources.portfolio ? "Portfolio" : "Add portfolio", fileLabel(pool.sources.portfolio), () => setAdding("portfolio"))}
       {row("resume", <Icon.resume />, pool.sources.resume ? "Resume" : "Add resume", fileLabel(pool.sources.resume), () => setAdding("resume"))}
+
+      <p className="evx-group">Earn</p>
+      {row("earn", <Icon.navEarn />, "Earn with evolve", user.earn_joined_at ? "Send in a post or check on one" : "Apply, post and get rewarded", onEarn)}
+      {row("bank", <Icon.bank />, "Bank details", bank.details ? maskedAccount(bank.details) : "Add to receive rewards", bank.edit)}
 
       <p className="evx-group">General</p>
       {row("plan", <Icon.card />, "Plan and membership", plan?.text, () => membership.openTrialStatus())}

@@ -20,7 +20,8 @@ const FORMAT = {
   li_post: "Text and image post", li_doc: "Document carousel", li_video: "Video", li_article: "Article or newsletter",
   yt_long: "Long-form video", yt_shorts: "Shorts"
 };
-const label = (s) => `${PLATFORM[s.platform] || s.platform} · ${FORMAT[s.format] || s.format}`;
+export const submissionLabel = (s) => `${PLATFORM[s.platform] || s.platform} · ${FORMAT[s.format] || s.format}`;
+const label = submissionLabel;
 const SITE = "https://www.evolvedesign.academy";
 
 const PUBLIC_FIELDS = "id, user_id, platform, format, caption, video_url, draft_url, pdf_url, image_urls, status, admin_note, created_at, decided_at";
@@ -63,13 +64,14 @@ export async function decideSubmission(db, id, decision, note, HttpError) {
             `Good news: your post <b>${esc(label(s))}</b> is approved.`,
             ...(clean ? [remarks("A note from us")] : []),
             "Post it within 30 days and tag evolve. Your reward lands within 7 days of approval.",
-            button("Open Earn")
+            "Once it’s live, open Earn with evolve to add the link and screenshots of its reach. Add your bank details there too, if you haven’t yet, so we can send your reward.",
+            button("Open Earn with evolve")
           ]
         : [
             `Hi ${esc(first)},`,
             `Thanks for sending your post <b>${esc(label(s))}</b>. Before it’s ready, we’d like a few changes.`,
             remarks("What to change"),
-            "Make the changes and send it again from the Earn tab. Questions? Just reply to this email.",
+            "Make the changes and send it again from Earn with evolve, in your account settings. Questions? Just reply to this email.",
             button("Send it again")
           ];
       try {

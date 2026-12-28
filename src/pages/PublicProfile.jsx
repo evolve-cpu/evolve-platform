@@ -839,7 +839,7 @@ const PROGRAMME_PATHS = {
   account: "account/details",
   invoice: "account/invoice"
 };
-const APP_TABS = ["profile", "grow", "events", "community", "earn", "network", "settings"];
+const APP_TABS = ["profile", "grow", "events", "community", "challenges", "earn", "network", "settings"];
 // the desktop layout only has these; the rest are phone-only (MobilePlatform)
 const DESKTOP_TABS = ["profile", "grow", "events", "community"];
 
@@ -884,7 +884,8 @@ function parseAppPath(pathname) {
   return {
     tab: APP_TABS.includes(tab) ? tab : "profile",
     programme: null,
-    eventSlug: null
+    eventSlug: null,
+    challengeSlug: tab === "challenges" && slug ? decodeURIComponent(slug) : null
   };
 }
 

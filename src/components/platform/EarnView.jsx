@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { supabase } from "../../supabaseClient";
-import { Icon, PageHead, FullPage, Sheet, SheetClose, isLink, withScheme } from "./ui";
+import { callAdminApi } from "../../supabaseAdminClient";
+import { Icon, PageHead, FullPage, Sheet, SheetClose, isLink, useToast, withScheme } from "./ui";
+import { BankCard } from "./bank";
+import EarnPost from "./EarnPost";
+import { MAX_MB, pickImages, uploadEarnFile } from "./earnFiles";
 import { setDevFlag, useDevFlags } from "./devFlags";
 
 /* Earn with evolve: how it works → join the program (two quick steps,
    replaces the old website form) → welcome + guided tour → send a post in
-   for approval → status.
+   for approval → status → once approved, the post's own page (EarnPost.jsx,
+   ?post=<id>) for links to it and screenshots of its reach.
+   Opened from Settings / the account menu, not from the tabs. Rewards go to
+   the bank details in bank.jsx.
    Joining and every submission go through the `creator-application` edge
    function, which emails the person and content@. Submissions live in
    public.earn_submissions and are approved in Admin → "talent pool &
@@ -79,7 +87,6 @@ const SPEC = {
   wa_group: { img: 1, vid: "opt", text: 1 },
 };
 const LIMIT = { instagram: 2200, linkedin: 3000, youtube: 5000, x: 25000, reddit: 40000 };
-const MAX_MB = 10;
 
 const STEPS = [
   ["Use it", "Try a session, review, mentorship or challenge."],
@@ -391,13 +398,19 @@ const TOUR = [
     "Send it for approval",
     "We review it within 7 days. Once it’s approved, post it within 30 days and tag evolve. Track it under Status after you submit.",
   ],
-  ["nav-earn", "Your Earn tab", "Come back here any time to submit a new post or check on an old one."],
+  ["nav-earn", "", ""], // words depend on the layout, see NAV_TIP
 ];
+const NAV_TIP = {
+  phone: ["Earn lives in your settings", "Open the menu on My profile any time to submit a new post or check on an old one."],
+  desktop: ["Earn lives in your account menu", "Open it any time to submit a new post or check on an old one."],
+};
 
-function Tour({ onDone }) {
+function Tour({ onDone, desktop }) {
   const [at, setAt] = useState(0);
   const [box, setBox] = useState(null);
-  const steps = TOUR.filter(([k]) => document.querySelector(`[data-tour="${k}"]`));
+  const steps = TOUR.filter(([k]) => document.querySelector(`[data-tour="${k}"]`)).map((t) =>
+    t[0] === "nav-earn" ? [t[0], ...NAV_TIP[desktop ? "desktop" : "phone"]] : t
+  );
   const st = steps[Math.min(at, steps.length - 1)];
 
   useEffect(() => {
@@ -474,20 +487,59 @@ const BEFORE = [
   "Post within 30 days of approval and tag evolve.",
 ];
 
-export default function EarnView({ user, setUser, onBack, desktop = false }) {
+// test panel → "Earn post": stands in for posts and the team's decision
+const TEST_POST = {
+  id: "test-1",
+  platform: "instagram",
+  format: "ig_post",
+  caption: "Three things my evolve portfolio review changed. (This is a test post.)",
+  image_urls: [],
+  created_at: new Date(Date.now() - 3 * 864e5).toISOString(),
+};
+const TEST_DECISION = {
+  none: { status: "review" },
+  review: { status: "review" },
+  approved: { status: "approved", decided_at: new Date().toISOString() },
+  rejected: { status: "rejected", decided_at: new Date().toISOString(), admin_note: "Tell us a bit more about what you changed after the review." },
+};
+
+export default function EarnView({ user, setUser, bank, onBack, desktop = false }) {
   const dev = useDevFlags();
   const testMode = dev.earn === "out";
-  const joined = dev.earn ? dev.earn === "in" : !!user.earn_joined_at;
+  const joined = dev.earn ? dev.earn === "in" : !!dev.earnPost || !!user.earn_joined_at;
   const [joining, setJoining] = useState(false);
   const [welcome, setWelcome] = useState(false);
   const [touring, setTouring] = useState(false);
   const [tab, setTab] = useState("upload");
   const [help, setHelp] = useState(false);
-  const [subs, setSubs] = useState(null);
+  const [realSubs, setRealSubs] = useState(null);
+  const [realUpdates, setRealUpdates] = useState([]);
+  const [testSubs, setTestSubs] = useState([]);
+  const [testUpdates, setTestUpdates] = useState([]);
+  const [toast, showToast] = useToast();
+  const [viewing, setViewing] = useState(null); // the submission shown in a sheet
+  const [params, setParams] = useSearchParams();
+
+  const testPost = dev.earnPost;
+  const subs = testPost
+    ? (testSubs.length || testPost === "none" ? testSubs : [TEST_POST]).map((s) => ({ ...s, ...TEST_DECISION[testPost] }))
+    : realSubs;
+  const updates = testPost ? testUpdates : realUpdates;
+  const postId = params.get("post");
+  const post = subs?.find((s) => s.id === postId && s.status === "approved");
 
   async function loadSubs() {
+    supabase
+      .from("earn_updates")
+      .select("id, submission_id, links, image_urls, created_at")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .then(({ data, error }) => {
+        if (error) console.error("earn updates load error:", error.message);
+        else setRealUpdates(data || []);
+      });
     const { data } = await supabase.from("earn_submissions").select("id, platform, format, caption, video_url, draft_url, pdf_url, image_urls, status, admin_note, created_at, decided_at").eq("user_id", user.id).order("created_at", { ascending: false });
-    setSubs(data || []);
+    setRealSubs(data || []);
   }
   useEffect(() => {
     if (joined) loadSubs();
@@ -504,7 +556,13 @@ export default function EarnView({ user, setUser, onBack, desktop = false }) {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [joining]);
+  }, [joining, postId]);
+
+  const openSub = (s) => (s.status === "approved" ? setParams({ post: s.id }) : setViewing(s));
+  function closePost() {
+    setTab("status");
+    setParams({}, { replace: true });
+  }
 
   function onJoined(at) {
     if (at) setUser?.((u) => (u ? { ...u, earn_joined_at: at } : u));
@@ -585,6 +643,34 @@ export default function EarnView({ user, setUser, onBack, desktop = false }) {
     );
   }
 
+  const sheet = viewing && <SubmissionSheet s={viewing} onClose={() => setViewing(null)} />;
+
+  // ── one approved post ──
+  if (post) {
+    return (
+      <div className="evx-earn">
+        <EarnPost
+          key={post.id}
+          s={post}
+          title={titleOf(post)}
+          updates={updates.filter((u) => u.submission_id === post.id)}
+          bank={bank}
+          user={user}
+          desktop={desktop}
+          testMode={!!testPost}
+          onBack={closePost}
+          onSent={(u) => {
+            (testPost ? setTestUpdates : setRealUpdates)((p) => [u, ...p]);
+            showToast("Update submitted");
+          }}
+          onViewSubmission={() => setViewing(post)}
+        />
+        {sheet}
+        {toast}
+      </div>
+    );
+  }
+
   const tabs = (
     <div className={desktop ? "evd-tabs" : "evx-earn-tabs"} role="tablist">
       {[
@@ -602,8 +688,10 @@ export default function EarnView({ user, setUser, onBack, desktop = false }) {
     <EarnForm
       user={user}
       desktop={desktop}
-      onSent={() => {
-        loadSubs();
+      testMode={!!testPost}
+      onSent={(testRow) => {
+        if (testRow) setTestSubs((p) => [testRow, ...p]);
+        else loadSubs();
         setTab("status");
       }}
     />
@@ -615,7 +703,12 @@ export default function EarnView({ user, setUser, onBack, desktop = false }) {
       ) : subs.length === 0 ? (
         <p className="evx-empty-note">Nothing sent in yet. Your submissions and their status show up here.</p>
       ) : (
-        subs.map((s) => <SubmissionCard key={s.id} s={s} />)
+        <>
+          <BankCard bank={bank} approved={subs.some((s) => s.status === "approved")} />
+          {subs.map((s) => (
+            <SubmissionCard key={s.id} s={s} onOpen={() => openSub(s)} />
+          ))}
+        </>
       )}
     </div>
   );
@@ -677,6 +770,7 @@ export default function EarnView({ user, setUser, onBack, desktop = false }) {
       ) : (
         status
       )}
+      {sheet}
 
       {help && (
         <FullPage title="Help" onBack={() => setHelp(false)}>
@@ -720,6 +814,7 @@ export default function EarnView({ user, setUser, onBack, desktop = false }) {
       )}
       {touring && (
         <Tour
+          desktop={desktop}
           onDone={() => {
             setTouring(false);
             window.scrollTo(0, 0);
@@ -732,84 +827,90 @@ export default function EarnView({ user, setUser, onBack, desktop = false }) {
 
 const STATUS_LABEL = { review: "Under review", approved: "Approved", rejected: "Needs changes" };
 
-function SubmissionCard({ s }) {
-  const [open, setOpen] = useState(false);
-  const when = new Date(s.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-  const title = `${PLATFORM_LABEL[s.platform] || s.platform} · ${FORMAT_LABEL[s.format] || s.format}`;
+const titleOf = (s) => `${PLATFORM_LABEL[s.platform] || s.platform} · ${FORMAT_LABEL[s.format] || s.format}`;
+const dayOf = (iso) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+
+function SubmissionCard({ s, onOpen }) {
+  const title = titleOf(s);
+  return (
+    <button type="button" className="evx-subcard" onClick={onOpen} aria-label={`Open ${title}`}>
+      <span className="ph">{s.image_urls?.[0] ? <img src={s.image_urls[0]} alt="" /> : (PLATFORM_LABEL[s.platform] || "?")[0]}</span>
+      <span className="tx">
+        <b>{title}</b>
+        <small>Sent {dayOf(s.created_at)}</small>
+        <em>
+          <i className={`evx-dot ${s.status}`} style={{ width: 6, height: 6, flexBasis: 6 }} />
+          {s.status === "approved" && s.decided_at ? `Approved on ${dayOf(s.decided_at)}` : STATUS_LABEL[s.status] || s.status}
+        </em>
+        {s.status === "approved" && <small>Add your post link and its reach</small>}
+      </span>
+      <Icon.chev className="go" />
+    </button>
+  );
+}
+
+/** Everything they sent in, plus our note. */
+function SubmissionSheet({ s, onClose }) {
+  const when = dayOf(s.created_at);
+  const title = titleOf(s);
   const links = [
     ["Video", s.video_url],
     ["Draft", s.draft_url],
     ["PDF", s.pdf_url]
   ].filter(([, v]) => v);
   return (
-    <>
-      <button type="button" className="evx-subcard" onClick={() => setOpen(true)} aria-label={`Open ${title}`}>
-        <span className="ph">{s.image_urls?.[0] ? <img src={s.image_urls[0]} alt="" /> : (PLATFORM_LABEL[s.platform] || "?")[0]}</span>
-        <span className="tx">
-          <b>{title}</b>
-          <small>Sent {when}</small>
-          <em>
-            <i className={`evx-dot ${s.status}`} style={{ width: 6, height: 6, flexBasis: 6 }} />
-            {STATUS_LABEL[s.status] || s.status}
-          </em>
-        </span>
-        <Icon.chev className="go" />
-      </button>
-      {open && (
-        <Sheet onClose={() => setOpen(false)} label={title} className="evx-subview">
-          <SheetClose onClick={() => setOpen(false)} />
-          <p className="k">Your submission</p>
-          <h2>{title}</h2>
-          <p className="meta">
-            <em className={`st ${s.status}`}>
-              <i />
-              {STATUS_LABEL[s.status] || s.status}
-            </em>
-            Sent {when}
-          </p>
-          {s.admin_note && (
-            <div className="sec">
-              <small>{s.status === "approved" ? "Note from evolve" : "What to change"}</small>
-              <p className="note">{s.admin_note}</p>
-            </div>
-          )}
-          {s.image_urls?.length > 0 && (
-            <div className="sec">
-              <small>Images</small>
-              <div className="imgs">
-                {s.image_urls.map((u, i) => (
-                  <a key={u} href={u} target="_blank" rel="noopener noreferrer">
-                    <img src={u} alt={`Image ${i + 1}`} />
-                    <b>{i + 1}</b>
-                  </a>
-                ))}
-              </div>
-            </div>
-          )}
-          {links.map(([k, v]) => (
-            <div key={k} className="sec">
-              <small>{k}</small>
-              <a href={v} target="_blank" rel="noopener noreferrer">
-                {v}
-              </a>
-            </div>
-          ))}
-          {s.caption && (
-            <div className="sec">
-              <small>Caption or post text</small>
-              <p className="cap">{s.caption}</p>
-            </div>
-          )}
-          <button type="button" className="evx-btn wide" style={{ marginTop: 8 }} onClick={() => setOpen(false)}>
-            Done
-          </button>
-        </Sheet>
+    <Sheet onClose={onClose} label={title} className="evx-subview">
+      <SheetClose onClick={onClose} />
+      <p className="k">Your submission</p>
+      <h2>{title}</h2>
+      <p className="meta">
+        <em className={`st ${s.status}`}>
+          <i />
+          {STATUS_LABEL[s.status] || s.status}
+        </em>
+        Sent {when}
+      </p>
+      {s.admin_note && (
+        <div className="sec">
+          <small>{s.status === "approved" ? "Note from evolve" : "What to change"}</small>
+          <p className="note">{s.admin_note}</p>
+        </div>
       )}
-    </>
+      {s.image_urls?.length > 0 && (
+        <div className="sec">
+          <small>Images</small>
+          <div className="imgs">
+            {s.image_urls.map((u, i) => (
+              <a key={u} href={u} target="_blank" rel="noopener noreferrer">
+                <img src={u} alt={`Image ${i + 1}`} />
+                <b>{i + 1}</b>
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+      {links.map(([k, v]) => (
+        <div key={k} className="sec">
+          <small>{k}</small>
+          <a href={v} target="_blank" rel="noopener noreferrer">
+            {v}
+          </a>
+        </div>
+      ))}
+      {s.caption && (
+        <div className="sec">
+          <small>Caption or post text</small>
+          <p className="cap">{s.caption}</p>
+        </div>
+      )}
+      <button type="button" className="evx-btn wide" style={{ marginTop: 8 }} onClick={onClose}>
+        Done
+      </button>
+    </Sheet>
   );
 }
 
-function EarnForm({ user, onSent, desktop = false }) {
+function EarnForm({ user, onSent, desktop = false, testMode = false }) {
   const [platform, setPlatform] = useState("");
   const [format, setFormat] = useState("");
   const [images, setImages] = useState([]); // { file, url }
@@ -843,28 +944,26 @@ function EarnForm({ user, onSent, desktop = false }) {
   }
 
   function addImages(files) {
-    const ok = [...files].filter((f) => /image\/(jpeg|png)/.test(f.type) && f.size <= MAX_MB * 1024 * 1024);
-    if (ok.length < files.length) setError(`Only JPG or PNG images up to ${MAX_MB} MB each.`);
-    else setError("");
+    const { ok, error: e } = pickImages(files);
+    setError(e);
     setImages((prev) => [...prev, ...ok.map((file) => ({ file, url: URL.createObjectURL(file) }))].slice(0, maxImages));
-  }
-
-  async function upload(file, prefix) {
-    const ext = file.name.split(".").pop();
-    const path = `${user.id}/earn-${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.${ext}`;
-    const { error: e } = await supabase.storage.from("portfolio-files").upload(path, file, { upsert: true });
-    if (e) throw new Error(e.message);
-    return supabase.storage.from("portfolio-files").getPublicUrl(path).data?.publicUrl || null;
   }
 
   async function submit(e) {
     e.preventDefault();
     if (!ready || busy) return;
+    if (testMode) {
+      const row = { id: `test-${Date.now()}`, platform, format, caption: caption.trim(), image_urls: images.map((im) => im.url), created_at: new Date().toISOString() };
+      setPlatform("");
+      reset();
+      onSent(row);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const image_urls = spec.img ? await Promise.all(images.map((im) => upload(im.file, "img"))) : [];
-      const pdf_url = spec.pdf && pdf ? await upload(pdf, "doc") : null;
+      const image_urls = spec.img ? await Promise.all(images.map((im) => uploadEarnFile(user.id, im.file, "img"))) : [];
+      const pdf_url = spec.pdf && pdf ? await uploadEarnFile(user.id, pdf, "doc") : null;
       const { data: row, error: insErr } = await supabase
         .from("earn_submissions")
         .insert({
@@ -886,6 +985,8 @@ function EarnForm({ user, onSent, desktop = false }) {
           body: { kind: "submission", submission_id: row.id, platform_label: PLATFORM_LABEL[platform], format_label: FORMAT_LABEL[format] },
         })
         .catch(() => {});
+      // and the team's Discord channel, just as best-effort
+      callAdminApi({ op: "earn_notify", kind: "submission", id: row.id }).then((r) => r.error && console.warn("earn notify:", r.error.message));
       setPlatform("");
       reset();
       onSent();

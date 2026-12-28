@@ -41,6 +41,7 @@
 //   anu_student_self    signed in → the caller's own anu_students row
 //   welcome_email       signed in → "Welcome to Evolve" to the caller, once
 //   talent_pool_joined  signed in → posts to Discord that the caller joined the talent pool, once (see _talentPoolDiscord.js)
+//   earn_notify         signed in → posts the caller's new Earn post / update to Discord, once (see _earnDiscord.js)
 //   delete_account      signed in → deletes the caller's account, then "Sorry to see you go"
 //   community_feed      signed in → Discord posts for the Community tab (syncs if stale)
 //   review_profile_build signed in → builds a free-review invitee's AI profile from their review uploads
@@ -64,6 +65,7 @@ import { buildWeeklyReports, postWeeklyReportToDiscord } from "./_platformDiscor
 import { buildJourneyReport, buildUserJourney } from "./_platformJourneys.js";
 import { buildUserAnalytics } from "./_platformUsers.js";
 import { voiceReview } from "./_voiceReview.js";
+import { announceEarn } from "./_earnDiscord.js";
 import { decideSubmission, earnReviewPublic } from "./_earnReview.js";
 import { buildSuccessMetrics } from "./_successMetrics.js";
 import { buildPaymentsReport } from "./_payments.js";
@@ -322,6 +324,8 @@ export async function handleAdmin(body, req) {
   if (op === "community_feed") return communityFeed(db);
 
   if (op === "talent_pool_joined") return announceTalentPoolJoin(db, user.id);
+
+  if (op === "earn_notify") return announceEarn(db, user.id, body, HttpError);
 
   if (op === "review_profile_build") return reviewProfileBuild(db, user.id);
 

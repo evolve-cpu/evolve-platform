@@ -565,9 +565,12 @@ function Rail({ currentDay, mySubmissions, onClick }) {
   );
 }
 
+// where the platform version goes "back" to
+const PLATFORM_HOME = "/app/challenges/typetober";
+
 // `platform` = rendered at /app/typetober, inside the signed-in platform
 // (PlatformApp guards sign-in) — goes straight to the board, and "back"
-// returns to the platform's events tab. The public /typetober page keeps the
+// returns to the platform's Challenges tab. The public /typetober page keeps the
 // landing; accepting the challenge (signing in first if needed) moves the
 // person into the platform version.
 export default function Typetober({ platform = false }) {
@@ -705,10 +708,10 @@ export default function Typetober({ platform = false }) {
     };
   }, [userId]);
 
-  // History ends up as …/app/events → /app/typetober, so "back" from the
+  // History ends up as PLATFORM_HOME → /app/typetober, so "back" from the
   // board lands on the platform rather than the public landing.
   function enterPlatform() {
-    navigate("/app/events", { replace: true });
+    navigate(PLATFORM_HOME, { replace: true });
     navigate("/app/typetober");
   }
 
@@ -802,7 +805,7 @@ export default function Typetober({ platform = false }) {
     <div className="tt-root">
       <TypetoberNav
         user={user}
-        onBack={platform ? () => navigate("/app/events") : undefined}
+        onBack={platform ? () => navigate(PLATFORM_HOME) : undefined}
         onAvatarClick={() => setSheet({ type: "profile" })}
         onPrize={() => setSheet({ type: "prize" })}
         onGuide={() => setSheet({ type: "guide" })}
@@ -846,7 +849,7 @@ export default function Typetober({ platform = false }) {
         </>
       )}
 
-      <AuthSheet open={sheet?.type === "auth"} onClose={closeSheet} />
+      <AuthSheet open={sheet?.type === "auth"} onClose={closeSheet} phase={phase} />
       <PrizeSheet open={sheet?.type === "prize"} onClose={closeSheet} />
       <GuideSheet open={sheet?.type === "guide"} onClose={closeSheet} />
 

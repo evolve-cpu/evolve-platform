@@ -42,6 +42,8 @@ export const Icon = {
   navEvents: (p) => sv(<><path d="M3 8.5a2.5 2.5 0 000 5V17a2 2 0 002 2h14a2 2 0 002-2v-3.5a2.5 2.5 0 000-5V7a2 2 0 00-2-2H5a2 2 0 00-2 2v1.5z" /><path d="M13 6v2M13 11v2M13 16v2" /></>, p),
   navCommunity: (p) => sv(<><circle cx="8" cy="9" r="3.2" /><circle cx="16.2" cy="9.6" r="2.6" /><path d="M2.5 20c.4-3.6 3-5.6 5.8-5.6 1.5 0 2.8.5 3.8 1.4M12.4 15.1c.9-.7 2-1.1 3.2-1.1 2.6 0 4.7 1.8 5.1 4.9" /></>, p),
   navEarn: (p) => sv(<><rect x="3" y="9" width="18" height="12" rx="2" /><path d="M3 13h18M12 9v12M12 9C9 9 7 8 7 6a2 2 0 012-2c2 0 3 3 3 5zm0 0c3 0 5-1 5-3a2 2 0 00-2-2c-2 0-3 3-3 5z" /></>, p),
+  navChallenges: (p) => sv(<><path d="M8 4h8v5a4 4 0 01-8 0z" /><path d="M8 6H5a1 1 0 00-1 1c0 2.2 1.6 3.8 4 4M16 6h3a1 1 0 011 1c0 2.2-1.6 3.8-4 4M12 13v4M8.5 20h7M10 17h4" /></>, p),
+  bank: (p) => sv(<path d="M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18" />, p),
   navNetwork: (p) => sv(<><circle cx="6" cy="6.5" r="2.5" /><circle cx="18" cy="8" r="2.5" /><circle cx="12" cy="18" r="2.5" /><path d="M8.3 7.2l7.4.5M7.3 8.7l3.6 7M16.8 10.3l-3.6 5.8" /></>, p),
   briefcase: (p) => sv(<><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M9 7V5a2 2 0 012-2h2a2 2 0 012 2v2M3 13h18" /></>, { strokeWidth: 1.8, ...p })
 };
@@ -183,6 +185,23 @@ export function PageHead({ title, onBack, right, sub }) {
       </div>
     </>
   );
+}
+
+/** [the message to render, show(text)] — a short "saved" style message */
+export function useToast() {
+  const [text, setText] = useState("");
+  const timer = useRef(null);
+  const show = (t) => {
+    setText(t);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setText(""), 2200);
+  };
+  const node = text ? (
+    <div className="evx-toast" role="status">
+      {text}
+    </div>
+  ) : null;
+  return [node, show];
 }
 
 export function Confirm({ title, text, confirmLabel, onCancel, onConfirm, busy }) {

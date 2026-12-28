@@ -8,7 +8,9 @@ import { AI_PROFILE_SETTING, setAppSettingLocally } from "../../lib/appSettings"
      2. add candidates — profiles for people who emailed us (CandidatesSection.jsx)
      3. talent pool applications — approve (adds Network), reject with a reason
    Admin → "earn with evolve" (EarnSubmissionsTab, same file: shared pieces):
-     Earn with evolve submissions — approve / ask for changes
+     Earn with evolve submissions — approve / ask for changes, then the links
+     and reach people add once a post is live, and the bank details to pay
+     (earn_bank_updates.sql)
    Writes go through supabaseAdmin (service role), which is what the
    profiles trigger requires for decisions. */
 
@@ -284,8 +286,71 @@ function PoolApplications() {
   );
 }
 
+/** Where to pay someone. Hidden until asked for, so it isn't on screen by default. */
+function BankBox({ b }) {
+  const [show, setShow] = useState(false);
+  if (!b) return <p className="text-xs mt-2" style={label}>bank details: not added yet</p>;
+  const rows = [
+    ["name", b.account_name],
+    ["bank", b.bank_name],
+    ["account", b.account_number],
+    ["type", b.account_type],
+    ["ifsc", b.ifsc],
+    ["pan", b.pan],
+    ["updated", fmt(b.updated_at)]
+  ];
+  return (
+    <div className="mt-2">
+      <p className="text-xs text-white/80">
+        bank details: {b.bank_name} ••••{b.account_number.slice(-4)}{" "}
+        <button type="button" onClick={() => setShow((s) => !s)} aria-expanded={show} className="font-semibold underline ml-1" style={{ color: Y }}>
+          {show ? "hide" : "show"}
+        </button>
+      </p>
+      {show && (
+        <dl className="grid gap-x-4 gap-y-1 mt-2 text-xs rounded-lg p-3" style={{ ...card, gridTemplateColumns: "max-content 1fr" }}>
+          {rows.map(([k, v]) => [
+            <dt key={k} style={label}>{k}</dt>,
+            <dd key={`${k}-v`} className="text-white select-all">{v}</dd>
+          ])}
+        </dl>
+      )}
+    </div>
+  );
+}
+
+/** What they added after the post went live: links and reach screenshots. */
+function PostUpdates({ list }) {
+  if (!list?.length) return null;
+  return (
+    <div className="mt-3 flex flex-col gap-3 pl-3" style={{ borderLeft: "2px solid #22c55e" }}>
+      {list.map((u) => (
+        <div key={u.id}>
+          <p className="text-xs text-white/50">update · {fmt(u.created_at)}</p>
+          {u.links.map((l) => (
+            <a key={l} href={href(l)} target="_blank" rel="noopener noreferrer" className="block text-xs font-semibold underline break-all mt-1" style={{ color: Y }}>
+              {l}
+            </a>
+          ))}
+          {u.image_urls.length > 0 && (
+            <div className="flex flex-wrap gap-2 mt-2">
+              {u.image_urls.map((x) => (
+                <a key={x} href={href(x)} target="_blank" rel="noopener noreferrer">
+                  <img src={x} alt="reach screenshot" className="w-16 h-20 object-cover rounded-md" />
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function EarnSubmissionsTab() {
   const [rows, setRows] = useState(null);
+  const [banks, setBanks] = useState({});
+  const [updates, setUpdates] = useState({});
   const [people, setPeople] = useState({});
   const [filter, setFilter] = useState("review");
   const [noteFor, setNoteFor] = useState(null);
@@ -303,8 +368,18 @@ export function EarnSubmissionsTab() {
     setRows(data || []);
     const ids = [...new Set((data || []).map((r) => r.user_id))];
     if (ids.length) {
-      const { data: p } = await supabaseAdmin.from("profiles").select("id, name, email").in("id", ids);
-      setPeople(Object.fromEntries((p || []).map((x) => [x.id, x])));
+      const [p, b, u] = await Promise.all([
+        supabaseAdmin.from("profiles").select("id, name, email").in("id", ids),
+        supabaseAdmin.from("bank_details").select("*").in("user_id", ids),
+        supabaseAdmin.from("earn_updates").select("*").order("created_at", { ascending: false }).limit(1000)
+      ]);
+      setPeople(Object.fromEntries((p.data || []).map((x) => [x.id, x])));
+      setBanks(Object.fromEntries((b.data || []).map((x) => [x.user_id, x])));
+      const byPost = {};
+      (u.data || []).forEach((x) => (byPost[x.submission_id] ||= []).push(x));
+      setUpdates(byPost);
+      const failed = b.error || u.error;
+      if (failed) setMsg(`bank details / post updates didn't load: ${failed.message}`);
     }
   }
   useEffect(() => {
@@ -332,7 +407,7 @@ export function EarnSubmissionsTab() {
     <section className="rounded-2xl p-5" style={card}>
       <h2 className="text-white font-bold text-base mb-1">Earn with evolve submissions</h2>
       <p className="text-xs mb-4" style={label}>
-        Posts sent in from the app for approval. The creator is emailed your decision and note. You can also decide straight from the content@ email.
+        Posts sent in from the app for approval. The creator is emailed your decision and note. You can also decide straight from the content@ email. Links and reach added later, and where to send the reward, show on the same card.
       </p>
       <Filter value={filter} onChange={setFilter} labels={EARN_LABEL} counts={counts} />
       {msg && <p className="text-xs text-red-400 mb-3">{msg}</p>}
@@ -347,6 +422,11 @@ export function EarnSubmissionsTab() {
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <span className="text-white text-sm font-bold">{people[r.user_id]?.name || "—"}</span>
                 <Pill status={r.status} labels={EARN_LABEL} />
+                {updates[r.id] && (
+                  <span className="text-[10px] font-bold uppercase rounded-full px-2 py-0.5" style={{ background: `${Y}22`, color: Y }}>
+                    {updates[r.id].length} update{updates[r.id].length > 1 ? "s" : ""}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-white/50">
                 {people[r.user_id]?.email} · {r.platform} · {r.format} · sent {fmt(r.created_at)}
@@ -371,6 +451,8 @@ export function EarnSubmissionsTab() {
                 </div>
               )}
               {r.admin_note && <p className="text-xs text-white/60 mt-2">note: {r.admin_note}</p>}
+              <PostUpdates list={updates[r.id]} />
+              <BankBox b={banks[r.user_id]} />
               {noteFor === r.id ? (
                 <div className="mt-3">
                   <textarea

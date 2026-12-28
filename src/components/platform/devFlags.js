@@ -47,7 +47,7 @@ const subscribe = (l) => {
 const snapshot = () => flags;
 const empty = {};
 
-/** { pool, ai, earn, welcome, tick } — every key optional */
+/** { pool, ai, earn, earnPost, bank, welcome, tour } — every key optional */
 export function useDevFlags() {
   const f = useSyncExternalStore(subscribe, snapshot, snapshot);
   return DEV_TOOLS ? f : empty;

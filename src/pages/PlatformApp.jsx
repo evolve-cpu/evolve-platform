@@ -15,10 +15,12 @@ import { useDevFlags } from "../components/platform/devFlags";
  *   /app/grow                         programmes
  *   /app/grow/portfolio-review        portfolio review programme
  *   /app/grow/mentorship              mentorship programme
- *   /app/events                       events (+ Typetober)
+ *   /app/events                       events
  *   /app/events/:slug                 one event — registration happens here
  *   /app/typetober                    Typetober board (full-screen)
  *   /app/community                    community
+ *   /app/challenges[/:slug]           challenges
+ *   /app/earn                         earn with evolve (from settings / the account menu)
  *   /app/account[/details|/invoice]   account
  *
  * Public counterparts (/events/:slug, /typetober, /profile/:username) stay
