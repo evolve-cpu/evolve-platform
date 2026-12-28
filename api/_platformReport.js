@@ -89,6 +89,13 @@ function periods(stamps, w) {
   };
 }
 
+// the people behind a periods() count, newest first and cut off at the same
+// day — so the first `today` / `week` / `month` of them are exactly the ones
+// each number counted. rows: { id, at, note }
+function newestFirst(rows, w) {
+  return rows.filter((r) => r.at && istDay(r.at) <= w.today).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
 export function hostOf(url) {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
@@ -190,6 +197,7 @@ export async function buildPlatformReport(db, { rangeDays = 7, now = Date.now() 
   const inRange = (ts) => ts && istDay(ts) >= rangeStartDay && istDay(ts) <= w.today;
   const accounts = {
     ...periods(users.map((p) => p.created_at), w),
+    people: newestFirst(users.map((p) => ({ id: p.id, at: p.created_at, note: p.signup_method || "unknown" })), w),
     byMethodInRange: tally(users.filter((p) => inRange(p.created_at)), (p) => p.signup_method || "unknown"),
     byMethodAllTime: tally(users, (p) => p.signup_method || "unknown")
   };
@@ -198,11 +206,18 @@ export async function buildPlatformReport(db, { rangeDays = 7, now = Date.now() 
   // only profiles users built themselves — not the ones the team pre-generated
   await attachSelfBuilt(db, users, warnings);
   const built = users.filter((p) => p.selfBuiltAt);
-  const profilesCreated = periods(built.map((p) => p.selfBuiltAt), w);
+  const profilesCreated = {
+    ...periods(built.map((p) => p.selfBuiltAt), w),
+    people: newestFirst(built.map((p) => ({ id: p.id, at: p.selfBuiltAt })), w)
+  };
   const asked = users.filter((p) => p.verification_status);
   const verification = {
     ...periods(asked.map((p) => p.verification_requested_at || p.created_at), w),
-    byStatus: tally(asked, (p) => p.verification_status)
+    byStatus: tally(asked, (p) => p.verification_status),
+    people: newestFirst(
+      asked.map((p) => ({ id: p.id, at: p.verification_requested_at || p.created_at, note: p.verification_status })),
+      w
+    )
   };
 
   // ── interest: opened the programme on the platform, or went further ──
@@ -214,7 +229,15 @@ export async function buildPlatformReport(db, { rangeDays = 7, now = Date.now() 
     for (const r of actedRows.filter(realUser)) if (!acted.has(r.user_id)) acted.set(r.user_id, r.created_at);
     const all = new Map(opened);
     for (const [id, ts] of acted) if (!all.has(id) || ts < all.get(id)) all.set(id, ts);
-    return { ...periods([...all.values()], w), opened: opened.size, [actedLabel]: acted.size };
+    return {
+      ...periods([...all.values()], w),
+      opened: opened.size,
+      [actedLabel]: acted.size,
+      people: newestFirst(
+        [...all].map(([id, at]) => ({ id, at, note: acted.has(id) ? actedLabel : "opened it" })),
+        w
+      )
+    };
   }
   const portfolioReview = interest(
     "portfolio_review",
@@ -228,17 +251,14 @@ export async function buildPlatformReport(db, { rangeDays = 7, now = Date.now() 
   );
 
   // ── platform sections ───────────────────────────────────────────────
-  const sectionUsers = (area, from) =>
-    new Set(
-      ex
-        .filter((r) => r.area === area && istDay(r.first_at) <= w.today && (!from || istDay(r.last_at) >= from))
-        .map((r) => r.user_id)
-    ).size;
-  const sections = SECTIONS.map((area) => ({
-    area,
-    allTime: sectionUsers(area),
-    inRange: sectionUsers(area, rangeStartDay)
-  }));
+  const sections = SECTIONS.map((area) => {
+    const people = ex
+      .filter((r) => r.area === area && istDay(r.first_at) <= w.today)
+      .map((r) => ({ id: r.user_id, at: r.last_at }))
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    // newest first, so the first `inRange` people are the ones in range
+    return { area, allTime: people.length, inRange: people.filter((r) => istDay(r.at) >= rangeStartDay).length, people };
+  });
 
   // ── active users ────────────────────────────────────────────────────
   const act = activity.filter(realUser);
@@ -260,7 +280,11 @@ export async function buildPlatformReport(db, { rangeDays = 7, now = Date.now() 
       : 0,
     mau: new Set(act.filter((r) => r.day >= mauStartDay).map((r) => r.user_id)).size,
     wau: new Set(act.filter((r) => r.day >= addDays(w.today, -6)).map((r) => r.user_id)).size,
-    series
+    series,
+    // who was active each day, and the first day WAU / MAU look at
+    byDay: Object.fromEntries([...perDay].map(([d, ids]) => [d, [...ids]])),
+    wauFrom: addDays(w.today, -6),
+    mauFrom: mauStartDay
   };
   active.stickiness = active.mau ? Math.round((active.avgDaily / active.mau) * 100) : 0; // DAU / MAU %
 

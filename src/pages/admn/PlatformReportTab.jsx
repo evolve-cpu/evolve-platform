@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { callAdminApi } from "../../supabaseAdminClient";
 import JourneysPanel, { UserJourneyModal } from "./JourneysPanel";
+import PeopleModal from "./PeopleModal";
+import WeeklyReportPanel from "./WeeklyReportPanel";
+import { activePeople } from "./platformPeople";
 
 // Admin: platform report. All numbers come from api/_platformReport.js
 // (op "platform_report"), which reads the first-party tracking tables in
 // supabase/migrations/platform_analytics.sql plus profiles, reviews and
 // mentorship enrollments. The evolve team's own accounts are left out.
-// Days are India calendar days.
+// Days are India calendar days. Numbers that count users open the list of
+// those users (PeopleModal); the Weekly view has the numbers Discord gets.
 
 const Y = "#FFD007";
 const G = "#22c55e";
@@ -37,14 +41,28 @@ const label = (k) => LABELS[k] || k;
 const dayLabel = (d) =>
   new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", weekday: "short" });
 
-function Card({ label: l, value, sub, color = "#fff" }) {
+// a number that opens the people behind it
+function Num({ n, onClick }) {
+  if (!onClick || !n) return <>{n ?? "–"}</>;
+  return (
+    <button
+      onClick={onClick}
+      title="See who"
+      className="underline decoration-dotted decoration-[#555] underline-offset-4 hover:decoration-white"
+    >
+      {n}
+    </button>
+  );
+}
+
+function Card({ label: l, value, sub, color = "#fff", onClick }) {
   return (
     <div className="rounded-xl p-4" style={{ background: "#111", border: "1px solid #222" }}>
       <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "#777" }}>
         {l}
       </div>
       <div className="text-2xl font-extrabold mt-1" style={{ color }}>
-        {value}
+        <Num n={value} onClick={onClick} />
       </div>
       {sub && (
         <div className="text-[12px] mt-1" style={{ color: "#777" }}>
@@ -56,7 +74,7 @@ function Card({ label: l, value, sub, color = "#fff" }) {
 }
 
 // today / this week / this month / total in one card
-function PeriodCard({ title, p, sub, color = "#fff" }) {
+function PeriodCard({ title, p, sub, color = "#fff", onOpen }) {
   const cells = [
     ["Today", p?.today],
     ["This week", p?.week],
@@ -72,7 +90,7 @@ function PeriodCard({ title, p, sub, color = "#fff" }) {
         {cells.map(([k, n]) => (
           <div key={k}>
             <div className="text-xl font-extrabold" style={{ color: k === "Total" ? color : "#fff" }}>
-              {n ?? "–"}
+              <Num n={n} onClick={() => onOpen({ title: `${title} · ${k.toLowerCase()}`, people: p.people.slice(0, n) })} />
             </div>
             <div className="text-[11px]" style={{ color: "#666" }}>
               {k}
@@ -90,7 +108,7 @@ function PeriodCard({ title, p, sub, color = "#fff" }) {
 }
 
 // ranked [key, count] rows as horizontal bars
-function RankList({ title, rows = [], empty = "Nothing yet.", limit = 10, color = Y }) {
+function RankList({ title, rows = [], empty = "Nothing yet.", limit = 10, color = Y, onPick }) {
   const total = rows.reduce((s, [, n]) => s + n, 0);
   const max = Math.max(1, ...rows.map(([, n]) => n));
   return (
@@ -109,7 +127,7 @@ function RankList({ title, rows = [], empty = "Nothing yet.", limit = 10, color 
             <div className="flex justify-between text-[13px]" style={{ color: "#ddd" }}>
               <span className="truncate pr-3">{label(k)}</span>
               <span className="whitespace-nowrap">
-                {n}
+                <Num n={n} onClick={onPick && (() => onPick(k))} />
                 <span style={{ color: "#666" }}> · {total ? Math.round((n / total) * 100) : 0}%</span>
               </span>
             </div>
@@ -145,6 +163,9 @@ export default function PlatformReportTab() {
   const [sent, setSent] = useState("");
   const [view, setView] = useState("overview");
   const [journeyUser, setJourneyUser] = useState(null);
+  const [peopleList, setPeopleList] = useState(null); // { title, people, users }
+  const closePeople = useCallback(() => setPeopleList(null), []);
+  const closeJourney = useCallback(() => setJourneyUser(null), []);
 
   // same post the Monday cron sends: last full Monday–Sunday week
   async function sendToDiscord() {
@@ -200,6 +221,7 @@ export default function PlatformReportTab() {
   }
 
   const r = report;
+  const openPeople = (list) => setPeopleList({ users: report.exploration.users, ...list });
   const th = "text-left text-[11px] font-semibold uppercase tracking-wider px-3 py-2 whitespace-nowrap";
   const td = "px-3 py-2 whitespace-nowrap";
   const maxDay = Math.max(1, ...(r?.active.series || []).map((s) => s.users));
@@ -259,6 +281,7 @@ export default function PlatformReportTab() {
       <div className="flex gap-1 mb-5 p-1 rounded-xl w-fit" style={{ background: "#111", border: "1px solid #222" }}>
         {[
           ["overview", "Overview"],
+          ["weekly", "Weekly (Discord)"],
           ["journeys", "Journeys"]
         ].map(([k, l]) => (
           <button
@@ -273,7 +296,9 @@ export default function PlatformReportTab() {
       </div>
 
       {view === "journeys" && <JourneysPanel rangeDays={rangeDays} onOpenUser={setJourneyUser} />}
-      <UserJourneyModal userId={journeyUser} onClose={() => setJourneyUser(null)} />
+      {view === "weekly" && <WeeklyReportPanel onOpen={setPeopleList} />}
+      <PeopleModal list={peopleList} label={label} onClose={closePeople} onOpenUser={setJourneyUser} covered={!!journeyUser} />
+      <UserJourneyModal userId={journeyUser} onClose={closeJourney} />
 
       {view === "overview" && error && (
         <div className="mb-4 rounded-lg p-3 text-sm" style={{ background: "#2a0f12", color: "#f87171" }}>
@@ -293,19 +318,22 @@ export default function PlatformReportTab() {
       {view === "overview" && r && (
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            <PeriodCard title="Accounts created" p={r.accounts} color={Y} />
-            <PeriodCard title="Profiles created" p={r.profilesCreated} sub="AI profile built by the user (team-generated not counted)" color={Y} />
+            <PeriodCard title="Accounts created" p={r.accounts} color={Y} onOpen={openPeople} />
+            <PeriodCard onOpen={openPeople} title="Profiles created" p={r.profilesCreated} sub="AI profile built by the user (team-generated not counted)" color={Y} />
             <PeriodCard
+              onOpen={openPeople}
               title="Asked for verification"
               p={r.verification}
               sub={r.verification.byStatus.map(([k, n]) => `${label(k)} ${n}`).join(" · ") || "–"}
             />
             <PeriodCard
+              onOpen={openPeople}
               title="Interested in portfolio review"
               p={r.portfolioReview}
               sub={`${r.portfolioReview.opened} opened it · ${r.portfolioReview.submitted} submitted a review`}
             />
             <PeriodCard
+              onOpen={openPeople}
               title="Interested in 1:1 mentorship"
               p={r.mentorship}
               sub={`${r.mentorship.opened} opened it · ${r.mentorship.enrolled} enrolled`}
@@ -314,18 +342,43 @@ export default function PlatformReportTab() {
 
           <Section title="Active users" note="Signed-in people who opened the site that day.">
             <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-              <Card label="Active today" value={r.active.today} color={G} />
-              <Card label="Yesterday" value={r.active.yesterday} />
+              <Card
+                label="Active today"
+                value={r.active.today}
+                color={G}
+                onClick={() => openPeople({ title: "Active today", people: activePeople(r.active, r.range.to) })}
+              />
+              <Card
+                label="Yesterday"
+                value={r.active.yesterday}
+                onClick={() => {
+                  const day = r.active.series.at(-2).day;
+                  openPeople({ title: "Active yesterday", people: activePeople(r.active, day, day) });
+                }}
+              />
               <Card label="Avg daily (DAU)" value={r.active.avgDaily} sub={`over the last ${r.range.days} days`} />
-              <Card label="Weekly (WAU)" value={r.active.wau} sub="last 7 days" />
-              <Card label="Monthly (MAU)" value={r.active.mau} sub="last 30 days" color={Y} />
+              <Card
+                label="Weekly (WAU)"
+                value={r.active.wau}
+                sub="last 7 days"
+                onClick={() => openPeople({ title: "Active in the last 7 days", people: activePeople(r.active, r.active.wauFrom) })}
+              />
+              <Card
+                label="Monthly (MAU)"
+                value={r.active.mau}
+                sub="last 30 days"
+                color={Y}
+                onClick={() => openPeople({ title: "Active in the last 30 days", people: activePeople(r.active, r.active.mauFrom) })}
+              />
               <Card label="DAU / MAU" value={`${r.active.stickiness}%`} sub="how often people come back" />
             </div>
             <div className="rounded-xl p-4 mt-3" style={{ background: "#111", border: "1px solid #222" }}>
               <div className="flex items-end gap-1 h-32">
                 {r.active.series.map((s) => (
-                  <div
+                  <button
                     key={s.day}
+                    disabled={!s.users}
+                    onClick={() => openPeople({ title: `Active on ${dayLabel(s.day)}`, people: activePeople(r.active, s.day, s.day) })}
                     className="flex-1 flex flex-col items-center justify-end h-full min-w-0"
                     title={`${dayLabel(s.day)}: ${s.users}`}
                   >
@@ -338,7 +391,7 @@ export default function PlatformReportTab() {
                       className="w-full rounded-t"
                       style={{ height: `${(s.users / maxDay) * 100}%`, minHeight: s.users ? 3 : 0, background: G }}
                     />
-                  </div>
+                  </button>
                 ))}
               </div>
               <div className="flex justify-between text-[11px] mt-1" style={{ color: "#666" }}>
@@ -382,15 +435,43 @@ export default function PlatformReportTab() {
             note="Accounts from before this tracking show One Tap and Google redirect together as Google."
           >
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <RankList title={`Sign-up method, ${rangeText}`} rows={r.accounts.byMethodInRange} />
-              <RankList title="Sign-up method, all time" rows={r.accounts.byMethodAllTime} />
+              <RankList
+                title={`Sign-up method, ${rangeText}`}
+                rows={r.accounts.byMethodInRange}
+                onPick={(m) =>
+                  openPeople({
+                    title: `Signed up with ${label(m)}, ${rangeText}`,
+                    people: r.accounts.people
+                      .slice(0, r.accounts.byMethodInRange.reduce((s, [, n]) => s + n, 0))
+                      .filter((p) => p.note === m)
+                  })
+                }
+              />
+              <RankList
+                title="Sign-up method, all time"
+                rows={r.accounts.byMethodAllTime}
+                onPick={(m) =>
+                  openPeople({ title: `Signed up with ${label(m)}`, people: r.accounts.people.filter((p) => p.note === m) })
+                }
+              />
             </div>
           </Section>
 
           <Section title="Platform sections explored" note="People who opened each tab.">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               {r.sections.map((s) => (
-                <Card key={s.area} label={label(s.area)} value={s.inRange} sub={`in range · ${s.allTime} all time`} />
+                <Card
+                  key={s.area}
+                  label={label(s.area)}
+                  value={s.inRange}
+                  sub={
+                    <>
+                      in range ·{" "}
+                      <Num n={s.allTime} onClick={() => openPeople({ title: `Opened ${label(s.area)}, all time`, people: s.people })} /> all time
+                    </>
+                  }
+                  onClick={() => openPeople({ title: `Opened ${label(s.area)}, ${rangeText}`, people: s.people.slice(0, s.inRange) })}
+                />
               ))}
             </div>
           </Section>

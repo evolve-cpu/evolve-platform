@@ -23,6 +23,7 @@
 //   revoke_demo         Evolve admins → cancels demo access granted through grant_access
 //   revoke_grant        Evolve admins → undoes one manual grant (Recent manual grants list)
 //   platform_report     Evolve admins → visits, sign-ups, activity, exploration (see _platformReport.js)
+//   platform_report_weekly Evolve admins → the week Discord reports + the week before, with the people behind each number
 //   platform_report_discord Evolve admins → posts last week's report to Discord now (see _platformDiscord.js)
 //   product_update_post Evolve admins → posts one product update to Discord, once (see _productUpdatesDiscord.js)
 //   platform_journeys   Evolve admins → funnel, entry/exit pages, paths, recent sessions (see _platformJourneys.js)
@@ -31,6 +32,8 @@
 //   voice_review        Evolve admins → spoken AI-profile review → transcript + field corrections (see _voiceReview.js)
 //   success_metrics     Evolve admins → business funnel, signed-in vs not, why no sign-in, sources, event funnels (see _successMetrics.js)
 //   payments_report     Evolve admins → every paid service except Typetober: who paid, what, how much (see _payments.js)
+//   candidate_save / candidate_invite / candidate_remove
+//                       Evolve admins → profiles made for people who emailed about a job (see _talentCandidates.js)
 //   coupon_issue        Evolve admins → Typetober winner coupons, see _typetoberCoupons.js
 //   coupon_delete       Evolve admins → removes an unused coupon
 //
@@ -54,6 +57,7 @@ import { firstNameOf, sendWelcomeEmail, sendGoodbyeEmail } from "./_lifecycleEma
 import { communityFeed } from "./_discordCommunity.js";
 import { announceTalentPoolJoin } from "./_talentPoolDiscord.js";
 import { grantAccess, revokeDemo, revokeGrant } from "./_manualGrant.js";
+import { saveCandidate, inviteCandidate, removeCandidate } from "./_talentCandidates.js";
 import { buildPlatformReport } from "./_platformReport.js";
 import { postProductUpdate } from "./_productUpdatesDiscord.js";
 import { buildWeeklyReports, postWeeklyReportToDiscord } from "./_platformDiscord.js";
@@ -401,6 +405,16 @@ export async function handleAdmin(body, req) {
     }
   }
 
+  if (op === "candidate_save" || op === "candidate_invite" || op === "candidate_remove") {
+    if (who.role !== "evolve") throw new HttpError(403, "Evolve admins only");
+    try {
+      if (op === "candidate_save") return await saveCandidate(db, body, who.email);
+      return op === "candidate_invite" ? await inviteCandidate(db, body) : await removeCandidate(db, body);
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
+  }
+
   if (op === "revoke_grant") {
     if (who.role !== "evolve") throw new HttpError(403, "Evolve admins only");
     try {
@@ -433,6 +447,12 @@ export async function handleAdmin(body, req) {
     } catch (err) {
       throw new HttpError(400, err.message);
     }
+  }
+  if (op === "platform_report_weekly") {
+    if (who.role !== "evolve") throw new HttpError(403, "Evolve admins only");
+    const { week, prev } = await buildWeeklyReports(db);
+    // one copy of the user list is enough to put names to both weeks
+    return { week, prev: { ...prev, exploration: undefined } };
   }
   if (op === "platform_report_discord") {
     if (who.role !== "evolve") throw new HttpError(403, "Evolve admins only");

@@ -40,7 +40,7 @@ const auditNote = (reference, note) =>
   ["manual:", reference || "no reference", note ? `· ${note}` : ""].join(" ").trim();
 
 // Finds the account for an email, or creates one. Returns { user, profile, created }.
-async function ensureAccount(db, email, name) {
+export async function ensureAccount(db, email, name) {
   const { data: existing } = await db
     .from("profiles")
     .select("id, name, email")
