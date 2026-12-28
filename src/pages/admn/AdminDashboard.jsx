@@ -21,8 +21,10 @@ import PlatformReportTab from "./PlatformReportTab";
 import SuccessMetricsTab from "./SuccessMetricsTab";
 import PaymentsTab from "./PaymentsTab";
 import ProfileFactsTab from "./ProfileFactsTab";
+import AdminSidebar, { findNavPath, useNavCollapsed } from "./AdminSidebar";
 import { supabaseAdmin, callAdminApi, authHeader } from "../../supabaseAdminClient";
-import { useNavigate } from "react-router-dom";
+import { Menu, RefreshCw } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   BarChart,
   Bar,
@@ -46,6 +48,10 @@ const P = "#DF0586";
 const GR = "#22c55e";
 const PLAN_COLORS = { starter: Y, accelerator: P };
 const ANANT_BLUE = "#2563eb";
+
+// Pages drawn from this file's own fetchAll(). Every other page loads (and
+// refreshes) its own data, so it neither waits for that nor needs its button.
+const SHARED_DATA_TABS = new Set(["overview", "profiles", "reviews", "tables"]);
 
 const ANU_PROGRAMS = ["BDes", "BArch"];
 const ANU_STREAMS = {
@@ -806,10 +812,15 @@ export default function AdminDashboard() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
-  // Anant admins land on students tab
-  const [activeTab, setActiveTab] = useState(
-    isAnantAdmin ? "students" : "overview"
-  );
+  // Anant admins land on students tab. The evolve page lives in the URL
+  // (?tab=platform-report), so reload, Back and shared links keep it.
+  const [anantTab, setAnantTab] = useState("students");
+  const [searchParams] = useSearchParams();
+  const urlTab = searchParams.get("tab");
+  const navPath = findNavPath(urlTab) || findNavPath("overview");
+  const activeTab = isAnantAdmin ? anantTab : navPath[navPath.length - 1].id;
+  const [navCollapsed, toggleNavCollapsed] = useNavCollapsed();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [payFilter, setPayFilter] = useState("all");
   const [studentFilter, setStudentFilter] = useState("all");
@@ -839,6 +850,9 @@ export default function AdminDashboard() {
   const [aiInsight, setAiInsight] = useState("");
   const [aiError, setAiError] = useState("");
 
+
+  /* a search belongs to the page it was typed on */
+  useEffect(() => setSearch(""), [activeTab]);
 
   /* allow text selection on admin page */
   useEffect(() => {
@@ -1530,68 +1544,26 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
   /* ─────────────────────────────────────────────────────────────────────
      RENDER
   ───────────────────────────────────────────────────────────────────── */
-  const loadBg = isAnantAdmin ? (dark ? "#060c17" : "#f8fafc") : "#0a0a0a";
-  const loadText = isAnantAdmin
-    ? dark
-      ? "rgba(255,255,255,0.5)"
-      : "#64748b"
-    : "#555";
+  const loadBg = dark ? "#060c17" : "#f8fafc";
+  const loadText = dark ? "rgba(255,255,255,0.5)" : "#64748b";
 
-  if (loading) {
+  if (loading && isAnantAdmin) {
     return (
       <div
         className="min-h-screen flex items-center justify-center"
         style={{ background: loadBg }}
       >
         <div className="text-center">
-          {isAnantAdmin ? (
-            <img
-              src={anant_logo}
-              alt=""
-              className="w-14 h-14 object-contain mx-auto mb-4 opacity-70"
-            />
-          ) : (
-            <div
-              className="w-10 h-10 border-2 border-t-transparent rounded-full animate-spin mx-auto mb-4"
-              style={{ borderColor: Y, borderTopColor: "transparent" }}
-            />
-          )}
-          <p style={{ color: loadText }}>
-            {isAnantAdmin ? "loading…" : "loading mentorship data…"}
-          </p>
+          <img
+            src={anant_logo}
+            alt=""
+            className="w-14 h-14 object-contain mx-auto mb-4 opacity-70"
+          />
+          <p style={{ color: loadText }}>loading…</p>
         </div>
       </div>
     );
   }
-
-  const ALL_TABS = [
-    { id: "overview", label: "overview" },
-    { id: "success-metrics", label: "success metrics" },
-    { id: "platform-report", label: "platform report" },
-    { id: "user-analytics", label: "user analytics" },
-    { id: "payments", label: "payments" },
-    { id: "tables", label: "all tables" },
-    // batch payments (old), batches, waitlist, m-portfolios, m-profiles, sessions and
-    // accelerator 1:1 are hidden for now (their panels below are kept, just
-    // unreachable) — add an entry back here to bring one back.
-    { id: "grant-access", label: "grant access" },
-    { id: "profiles", label: `profiles (${profiles.length})` },
-    { id: "reviews", label: `reviews (${portfolioReviews.length})` },
-    { id: "evolve-reviews", label: "evolve portfolio reviews" },
-    { id: "ai-profiles", label: "ai profiles" },
-    { id: "user-ai-profiles", label: "user ai profiles" },
-    { id: "profile-facts", label: "profile facts" },
-    { id: "mentorship-v2", label: "mentorship (individual)" },
-    { id: "events", label: "events" },
-    { id: "challenges", label: "challenges" },
-    { id: "product-updates", label: "product updates" },
-    { id: "verification", label: "verification" },
-    { id: "talent-pool", label: "talent pool & platform" },
-    { id: "earn", label: "earn with evolve" },
-    { id: "companies", label: "companies" },
-    { id: "typetober-report", label: "typetober report" },
-    { id: "typetober-coupons", label: "typetober coupons" }
-  ];
 
   // Anant tabs: faculty → students; uni_admin / evolve admin → students + faculty + college admin
   const ANANT_TABS = isFaculty
@@ -1601,7 +1573,6 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
         { id: "faculty", label: "faculty" },
         { id: "college admin", label: "college admin" }
       ];
-  const TABS = isAnantAdmin ? ANANT_TABS : ALL_TABS;
 
   /* ── anant admin theme helpers ── */
   const aBg = dark ? "#060c17" : "#f8fafc";
@@ -1637,23 +1608,44 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
 
   return (
     <div
-      className="min-h-screen"
+      className={
+        isAnantAdmin
+          ? "min-h-screen"
+          : `min-h-screen lg:flex ${navCollapsed ? "lg:[--admin-nav:64px]" : "lg:[--admin-nav:248px]"}`
+      }
       style={{
         background: isAnantAdmin ? aBg : "#0a0a0a",
         color: isAnantAdmin ? aColor : "#fff",
         fontFamily: "system-ui, sans-serif"
       }}
     >
+      {!isAnantAdmin && (
+        <AdminSidebar
+          activeId={activeTab}
+          counts={{ profiles: profiles.length, reviews: portfolioReviews.length }}
+          collapsed={navCollapsed}
+          onToggleCollapsed={toggleNavCollapsed}
+          mobileOpen={mobileNavOpen}
+          onMobileOpenChange={setMobileNavOpen}
+          onNavigate={() => {
+            setMobileNavOpen(false);
+            window.scrollTo({ top: 0, behavior: "instant" });
+          }}
+          onLogout={handleLogout}
+        />
+      )}
+      {/* min-w-0: wide tables scroll inside the page instead of pushing it */}
+      <div className="flex-1 min-w-0">
       {/* ── header — always dark for anant, 64px ── */}
       <div
-        className="sticky top-0 z-30 border-b px-6 flex items-center justify-between"
+        className="sticky top-0 z-30 border-b px-4 sm:px-6 flex items-center justify-between gap-3"
         style={{
           height: "64px",
           background: isAnantAdmin ? aHdrBg : "#0a0a0a",
           borderColor: isAnantAdmin ? aHdrBord : "#1a1a1a"
         }}
       >
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           {isAnantAdmin ? (
             <>
               <img
@@ -1681,13 +1673,28 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
             </>
           ) : (
             <>
-              <span className="text-xl font-black" style={{ color: Y }}>
-                evolve
-              </span>
-              <span style={{ color: "#333" }}>/</span>
-              <span className="text-sm font-semibold" style={{ color: "#888" }}>
-                mentorship analytics
-              </span>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                aria-label="Open menu"
+                className="lg:hidden w-10 h-10 -ml-2 shrink-0 flex items-center justify-center rounded-lg text-[#a3a3a3] hover:text-white"
+              >
+                <Menu size={20} aria-hidden />
+              </button>
+              <p className="flex items-center gap-2 min-w-0 text-sm font-semibold">
+                {navPath.map((n, i) => {
+                  const last = i === navPath.length - 1;
+                  return (
+                    <span
+                      key={n.id || n.key}
+                      className={last ? "truncate text-white" : "hidden sm:flex shrink-0 gap-2 text-[#808080]"}
+                    >
+                      {n.label}
+                      {!last && <span aria-hidden>/</span>}
+                    </span>
+                  );
+                })}
+              </p>
             </>
           )}
         </div>
@@ -1730,19 +1737,22 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
               )}
             </button>
           )}
-          <button
-            onClick={() => fetchAll(true)}
-            disabled={refreshing}
-            className="text-xs px-3 py-1.5 rounded-lg border font-semibold transition-opacity disabled:opacity-40"
-            style={{
-              borderColor: isAnantAdmin ? aBtnBord : "#333",
-              color: isAnantAdmin ? aBtnClr : "#888"
-            }}
-          >
-            {refreshing ? "refreshing…" : "↻ refresh"}
-          </button>
+          {(isAnantAdmin || SHARED_DATA_TABS.has(activeTab)) && (
+            <button
+              onClick={() => fetchAll(true)}
+              disabled={refreshing || loading}
+              className="text-xs px-3 py-1.5 rounded-lg border font-semibold transition-opacity disabled:opacity-40 inline-flex items-center gap-1.5"
+              style={{
+                borderColor: isAnantAdmin ? aBtnBord : "#333",
+                color: isAnantAdmin ? aBtnClr : "#a3a3a3"
+              }}
+            >
+              <RefreshCw size={12} className={refreshing ? "animate-spin" : ""} aria-hidden />
+              {refreshing ? "refreshing…" : "refresh"}
+            </button>
+          )}
 
-          {isAnantAdmin ? (
+          {isAnantAdmin && (
             <>
               {/* Home icon → admin landing page */}
               <button
@@ -1840,64 +1850,50 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
                 )}
               </div>
             </>
-          ) : (
-            <button
-              onClick={handleLogout}
-              className="text-xs px-3 py-1.5 rounded-lg font-semibold"
-              style={{ background: "#1a1a1a", color: "#888" }}
-            >
-              logout
-            </button>
           )}
         </div>
       </div>
 
-      {/* ── tabs ── */}
-      <div
-        className="px-6 pt-4 flex gap-1 flex-wrap border-b"
-        style={{ borderColor: isAnantAdmin ? aTabBord : "#1a1a1a" }}
-      >
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => {
-              setActiveTab(t.id);
-              setSearch("");
-            }}
-            className="px-4 py-2 text-sm font-semibold rounded-t-lg transition-all"
-            style={{
-              background:
-                activeTab === t.id
-                  ? isAnantAdmin
-                    ? dark
-                      ? "rgba(37,99,235,0.15)"
-                      : "#f0f4ff"
-                    : "#111"
-                  : "transparent",
-              color:
-                activeTab === t.id
-                  ? isAnantAdmin
-                    ? dark
-                      ? "#60a5fa"
-                      : ANANT_BLUE
-                    : Y
-                  : isAnantAdmin
-                    ? dark
-                      ? "rgba(255,255,255,0.35)"
-                      : "#94a3b8"
-                    : "#555",
-              borderBottom:
-                activeTab === t.id
-                  ? `2px solid ${isAnantAdmin ? (dark ? "#60a5fa" : ANANT_BLUE) : Y}`
-                  : "2px solid transparent"
-            }}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {/* ── tabs: Anant only, evolve pages are in the sidebar ── */}
+      {isAnantAdmin && (
+        <div
+          className="px-6 pt-4 flex gap-1 flex-wrap border-b"
+          style={{ borderColor: aTabBord }}
+        >
+          {ANANT_TABS.map((t) => {
+            const active = activeTab === t.id;
+            const accent = dark ? "#60a5fa" : ANANT_BLUE;
+            const idle = dark ? "rgba(255,255,255,0.35)" : "#94a3b8";
+            const activeBg = dark ? "rgba(37,99,235,0.15)" : "#f0f4ff";
+            return (
+              <button
+                key={t.id}
+                onClick={() => setAnantTab(t.id)}
+                className="px-4 py-2 text-sm font-semibold rounded-t-lg transition-all"
+                style={{
+                  background: active ? activeBg : "transparent",
+                  color: active ? accent : idle,
+                  borderBottom: `2px solid ${active ? accent : "transparent"}`
+                }}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-      <div className="px-6 py-6 max-w-7xl mx-auto">
+      <div className="px-4 sm:px-6 py-6 max-w-7xl mx-auto">
+        {loading && SHARED_DATA_TABS.has(activeTab) ? (
+          <div className="py-24 text-center" role="status">
+            <div
+              className="w-8 h-8 border-2 rounded-full animate-spin mx-auto mb-4"
+              style={{ borderColor: Y, borderTopColor: "transparent" }}
+            />
+            <p className="text-sm text-[#a3a3a3]">Loading…</p>
+          </div>
+        ) : (
+        <>
         {/* ══════════════════════════════════════════════════════════════
             OVERVIEW TAB
         ══════════════════════════════════════════════════════════════ */}
@@ -6297,6 +6293,9 @@ Give exactly 3 sharp, practical insights for a non-technical founder. Focus on: 
             profiles={profiles}
           />
         )}
+        </>
+        )}
+      </div>
       </div>
 
       {/* ── Edit modal ── */}

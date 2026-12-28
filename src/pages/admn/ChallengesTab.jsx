@@ -406,7 +406,7 @@ function ChallengeForm({ initial, onSaved, onCancel }) {
         </div>
       </Block>
 
-      <div className="fixed bottom-0 left-0 right-0 z-50 px-6 py-3 flex items-center justify-end gap-3" style={{ background: "#0a0a0aee", borderTop: "1px solid #262626" }}>
+      <div className="fixed bottom-0 left-[var(--admin-nav,0px)] right-0 z-30 px-6 py-3 flex items-center justify-end gap-3" style={{ background: "#0a0a0aee", borderTop: "1px solid #262626" }}>
         {error && (
           <p className="text-sm text-red-400 mr-auto" role="alert">
             {error}
