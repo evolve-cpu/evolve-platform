@@ -305,7 +305,7 @@ export async function handleAdmin(body, req) {
     return { exists: !!data };
   }
   if (op === "anant_staff_login") return anantStaffLogin(db, body.email);
-  // Earn with evolve: the Approve / Needs changes page linked from the
+  // Earn with evolve: the Approve / Reject / Needs changes page linked from the
   // content@ email — gated by the submission's secret review token
   if (op === "earn_review") return earnReviewPublic(db, body, HttpError);
 

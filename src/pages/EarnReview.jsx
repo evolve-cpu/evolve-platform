@@ -2,15 +2,22 @@ import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { callAdminApi } from "../supabaseAdminClient";
 
-/* /earn-review/:id?t=<token>&d=approve|changes
-   Opened from the Approve / Needs changes buttons in the "post for
+/* /earn-review/:id?t=<token>&d=approve|reject|changes
+   Opened from the Approve / Reject / Needs changes links in the "post for
    approval" email to content@. No sign-in: the secret token in the link
    is the permission (api/_earnReview.js). Nothing happens on open (email
    scanners click every link): the decision needs a press here. The
    creator is emailed the outcome. */
 
 const Y = "#FFD007";
-const STATUS = { review: ["Under review", "#FFC021"], approved: ["Approved", "#47D764"], rejected: ["Needs changes", "#FF355B"] };
+const STATUS = { review: ["Under review", "#FFC021"], approved: ["Approved", "#47D764"], rejected: ["Needs changes", "#FF8A3D"], declined: ["Rejected", "#FF355B"] };
+
+// "rejected" in the database means needs changes; a flat no is "declined"
+const MODES = {
+  approve: { decision: "approved", label: "Note for the creator (optional)", hint: "Anything to add when you approve it", cta: "Approve and email the creator", done: "Approved ✓", tint: "rgba(71,215,100,.12)" },
+  reject: { decision: "declined", label: "Why isn’t it approved? (sent to the creator)", hint: "A short, clear reason", cta: "Reject and email the creator", done: "Rejected ✓", tint: "rgba(255,53,91,.12)" },
+  changes: { decision: "rejected", label: "What should they change? (sent to the creator)", hint: "Be specific, so they know exactly what to fix", cta: "Send changes to the creator", done: "Changes requested ✓", tint: "rgba(255,138,61,.12)" }
+};
 
 export default function EarnReview() {
   const { id } = useParams();
@@ -18,7 +25,7 @@ export default function EarnReview() {
   const token = params.get("t") || "";
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [mode, setMode] = useState(params.get("d") === "changes" ? "changes" : "approve");
+  const [mode, setMode] = useState(["reject", "changes"].includes(params.get("d")) ? params.get("d") : "approve");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(null);
@@ -30,13 +37,16 @@ export default function EarnReview() {
     });
   }, [id, token]);
 
+  const m = MODES[mode];
+  const blocked = busy || (mode !== "approve" && !note.trim());
+
   async function decide() {
     setBusy(true);
     setError("");
-    const r = await callAdminApi({ op: "earn_review", action: "decide", id, token, decision: mode === "approve" ? "approved" : "rejected", note });
+    const r = await callAdminApi({ op: "earn_review", action: "decide", id, token, decision: m.decision, note });
     setBusy(false);
     if (r.error) return setError(r.error.message || "Couldn't save that. Try again.");
-    setDone(r.submission.status);
+    setDone(m);
     setData((d) => ({ ...d, submission: r.submission }));
   }
 
@@ -84,17 +94,18 @@ export default function EarnReview() {
             </div>
 
             {done ? (
-              <div style={{ padding: 20, borderRadius: 20, background: done === "approved" ? "rgba(71,215,100,.12)" : "rgba(255,53,91,.12)" }}>
-                <b style={{ fontSize: 18 }}>{done === "approved" ? "Approved ✓" : "Changes requested ✓"}</b>
+              <div style={{ padding: 20, borderRadius: 20, background: done.tint }}>
+                <b style={{ fontSize: 18 }}>{done.done}</b>
                 <p style={{ margin: "6px 0 0", color: "#cfcfcf" }}>The creator has been emailed. You can close this page.</p>
               </div>
             ) : (
               <>
-                <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-                  {[["approve", "Approve", "#16a34a"], ["changes", "Needs changes", "#dc2626"]].map(([k, l, c]) => (
+                <div style={{ display: "flex", gap: 8 }}>
+                  {[["approve", "Approve", "#16a34a"], ["reject", "Reject", "#dc2626"]].map(([k, l, c]) => (
                     <button
                       key={k}
                       type="button"
+                      aria-pressed={mode === k}
                       onClick={() => setMode(k)}
                       style={{ flex: 1, padding: "12px 16px", borderRadius: 12, border: `2px solid ${mode === k ? c : "rgba(255,255,255,.14)"}`, background: mode === k ? `${c}22` : "none", color: "#fff", fontWeight: 700, fontSize: 15, cursor: "pointer" }}
                     >
@@ -102,24 +113,34 @@ export default function EarnReview() {
                     </button>
                   ))}
                 </div>
+                <div style={{ textAlign: "center", margin: "6px 0 14px" }}>
+                  <button
+                    type="button"
+                    aria-pressed={mode === "changes"}
+                    onClick={() => setMode("changes")}
+                    style={{ padding: "8px 12px", border: 0, background: "none", color: mode === "changes" ? Y : "#cfcfcf", fontFamily: "inherit", fontWeight: mode === "changes" ? 700 : 500, fontSize: 14, textDecoration: "underline", textUnderlineOffset: 4, cursor: "pointer" }}
+                  >
+                    Needs changes
+                  </button>
+                </div>
                 <label style={{ display: "block", marginBottom: 8, fontSize: 14, fontWeight: 700 }}>
-                  {mode === "approve" ? "Note for the creator (optional)" : "What should they change? (sent to the creator)"}
+                  {m.label}
                 </label>
                 <textarea
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   rows={5}
-                  placeholder={mode === "approve" ? "Anything to add when you approve it" : "Be specific, so they know exactly what to fix"}
+                  placeholder={m.hint}
                   style={{ width: "100%", padding: "12px 14px", borderRadius: 12, border: "1px solid rgba(255,255,255,.14)", background: "#1c1c1e", color: "#fff", fontSize: 15, fontFamily: "inherit", resize: "vertical", outline: "none", boxSizing: "border-box" }}
                 />
                 {error && <p style={{ color: "#FF355B", fontSize: 14 }}>{error}</p>}
                 <button
                   type="button"
-                  disabled={busy || (mode === "changes" && !note.trim())}
+                  disabled={blocked}
                   onClick={decide}
-                  style={{ width: "100%", marginTop: 14, padding: 16, borderRadius: 14, border: 0, background: Y, color: "#161616", fontWeight: 800, fontSize: 16, cursor: "pointer", opacity: busy || (mode === "changes" && !note.trim()) ? 0.4 : 1 }}
+                  style={{ width: "100%", marginTop: 14, padding: 16, borderRadius: 14, border: 0, background: Y, color: "#161616", fontWeight: 800, fontSize: 16, cursor: "pointer", opacity: blocked ? 0.4 : 1 }}
                 >
-                  {busy ? "Saving…" : mode === "approve" ? "Approve and email the creator" : "Send changes to the creator"}
+                  {busy ? "Saving…" : m.cta}
                 </button>
               </>
             )}

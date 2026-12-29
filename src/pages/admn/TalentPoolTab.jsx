@@ -8,7 +8,7 @@ import { AI_PROFILE_SETTING, setAppSettingLocally } from "../../lib/appSettings"
      2. add candidates — profiles for people who emailed us (CandidatesSection.jsx)
      3. talent pool applications — approve (adds Network), reject with a reason
    Admin → "earn with evolve" (EarnSubmissionsTab, same file: shared pieces):
-     Earn with evolve submissions — approve / ask for changes, then the links
+     Earn with evolve submissions — approve / reject / ask for changes, then the links
      and reach people add once a post is live, and the bank details to pay
      (earn_bank_updates.sql)
    Writes go through supabaseAdmin (service role), which is what the
@@ -20,7 +20,9 @@ const inputStyle = { backgroundColor: "#0d0d0d", border: "1px solid #262626" };
 const label = { color: "#666" };
 const STATUS_COLOR = { review: Y, approved: "#22c55e", rejected: "#ef4444" };
 const POOL_LABEL = { review: "under review", approved: "approved", rejected: "not approved" };
-const EARN_LABEL = { review: "under review", approved: "approved", rejected: "needs changes" };
+// earn posts: "rejected" means needs changes, a flat no is "declined"
+const EARN_LABEL = { review: "under review", approved: "approved", rejected: "needs changes", declined: "rejected" };
+const EARN_COLOR = { ...STATUS_COLOR, rejected: "#f97316", declined: "#ef4444" };
 
 function fmt(dt) {
   if (!dt) return "—";
@@ -28,9 +30,9 @@ function fmt(dt) {
 }
 const href = (v) => (/^https?:/i.test(v || "") ? v : `https://${v}`);
 
-function Pill({ status, labels }) {
+function Pill({ status, labels, colors = STATUS_COLOR }) {
   return (
-    <span className="text-[10px] font-bold uppercase rounded-full px-2 py-0.5" style={{ background: `${STATUS_COLOR[status]}22`, color: STATUS_COLOR[status] }}>
+    <span className="text-[10px] font-bold uppercase rounded-full px-2 py-0.5" style={{ background: `${colors[status]}22`, color: colors[status] }}>
       {labels[status] || status}
     </span>
   );
@@ -39,7 +41,7 @@ function Pill({ status, labels }) {
 function Filter({ value, onChange, labels, counts }) {
   return (
     <div className="flex flex-wrap gap-1.5 mb-3">
-      {["review", "approved", "rejected", "all"].map((s) => (
+      {[...Object.keys(labels), "all"].map((s) => (
         <button
           key={s}
           type="button"
@@ -353,7 +355,7 @@ export function EarnSubmissionsTab() {
   const [updates, setUpdates] = useState({});
   const [people, setPeople] = useState({});
   const [filter, setFilter] = useState("review");
-  const [noteFor, setNoteFor] = useState(null);
+  const [noteFor, setNoteFor] = useState(null); // { id, status: "rejected" | "declined" }
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(null);
   const [msg, setMsg] = useState("");
@@ -398,7 +400,12 @@ export function EarnSubmissionsTab() {
     load();
   }
 
-  const counts = { review: 0, approved: 0, rejected: 0 };
+  const askNote = (id, status) => {
+    setNoteFor({ id, status });
+    setNote("");
+  };
+
+  const counts = { review: 0, approved: 0, rejected: 0, declined: 0 };
   (rows || []).forEach((r) => (counts[r.status] = (counts[r.status] || 0) + 1));
   counts.all = rows?.length || 0;
   const list = (rows || []).filter((r) => filter === "all" || r.status === filter);
@@ -421,7 +428,7 @@ export function EarnSubmissionsTab() {
             <div key={r.id} className="rounded-xl p-4" style={inputStyle}>
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <span className="text-white text-sm font-bold">{people[r.user_id]?.name || "—"}</span>
-                <Pill status={r.status} labels={EARN_LABEL} />
+                <Pill status={r.status} labels={EARN_LABEL} colors={EARN_COLOR} />
                 {updates[r.id] && (
                   <span className="text-[10px] font-bold uppercase rounded-full px-2 py-0.5" style={{ background: `${Y}22`, color: Y }}>
                     {updates[r.id].length} update{updates[r.id].length > 1 ? "s" : ""}
@@ -453,19 +460,19 @@ export function EarnSubmissionsTab() {
               {r.admin_note && <p className="text-xs text-white/60 mt-2">note: {r.admin_note}</p>}
               <PostUpdates list={updates[r.id]} />
               <BankBox b={banks[r.user_id]} />
-              {noteFor === r.id ? (
+              {noteFor?.id === r.id ? (
                 <div className="mt-3">
                   <textarea
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
                     rows={2}
-                    placeholder="What should they change? (the user sees this)"
+                    placeholder={noteFor.status === "declined" ? "Why isn’t it approved? (the user sees this)" : "What should they change? (the user sees this)"}
                     className="w-full text-sm text-white rounded-lg px-3 py-2 outline-none"
                     style={inputStyle}
                   />
                   <div className="flex gap-2 mt-2">
-                    <button type="button" disabled={!note.trim() || busy === r.id} onClick={() => decide(r.id, "rejected", note.trim())} className="text-xs font-bold rounded-lg px-3 py-2 disabled:opacity-40" style={{ background: "#ef4444", color: "#fff" }}>
-                      ask for changes
+                    <button type="button" disabled={!note.trim() || busy === r.id} onClick={() => decide(r.id, noteFor.status, note.trim())} className="text-xs font-bold rounded-lg px-3 py-2 disabled:opacity-40" style={{ background: EARN_COLOR[noteFor.status], color: "#fff" }}>
+                      {noteFor.status === "declined" ? "reject with this reason" : "ask for changes"}
                     </button>
                     <button type="button" onClick={() => setNoteFor(null)} className="text-xs rounded-lg px-3 py-2" style={{ color: "#aaa" }}>
                       cancel
@@ -473,22 +480,31 @@ export function EarnSubmissionsTab() {
                   </div>
                 </div>
               ) : (
-                <div className="flex flex-wrap gap-2 mt-3">
-                  {r.status !== "approved" && (
-                    <button type="button" disabled={busy === r.id} onClick={() => decide(r.id, "approved")} className="text-xs font-bold rounded-lg px-3 py-2 disabled:opacity-40" style={{ background: "#22c55e", color: "#000" }}>
-                      approve
-                    </button>
-                  )}
-                  {r.status !== "rejected" && (
-                    <button type="button" onClick={() => setNoteFor(r.id)} className="text-xs font-bold rounded-lg px-3 py-2" style={{ background: "#ef444422", color: "#ef4444" }}>
-                      needs changes…
-                    </button>
-                  )}
-                  {r.status !== "review" && (
-                    <button type="button" disabled={busy === r.id} onClick={() => decide(r.id, "review")} className="text-xs font-bold rounded-lg px-3 py-2 disabled:opacity-40" style={{ border: "1px solid #333", color: "#aaa" }}>
-                      move back to review
-                    </button>
-                  )}
+                <div className="mt-3 pt-3" style={{ borderTop: "1px solid #262626" }}>
+                  <div className="flex gap-2">
+                    {r.status !== "approved" && (
+                      <button type="button" disabled={busy === r.id} onClick={() => decide(r.id, "approved")} className="h-8 min-w-[88px] px-4 text-xs font-bold rounded-lg transition hover:brightness-110 disabled:opacity-40" style={{ background: "#22c55e", color: "#000" }}>
+                        {busy === r.id ? "Saving…" : "Approve"}
+                      </button>
+                    )}
+                    {r.status !== "declined" && (
+                      <button type="button" disabled={busy === r.id} onClick={() => askNote(r.id, "declined")} className="h-8 min-w-[88px] px-4 text-xs font-bold rounded-lg transition hover:bg-red-500/10 disabled:opacity-40" style={{ border: "1px solid #ef444480", color: "#f87171" }}>
+                        Reject
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-4 mt-1.5">
+                    {r.status !== "rejected" && (
+                      <button type="button" disabled={busy === r.id} onClick={() => askNote(r.id, "rejected")} className="py-1 text-xs font-medium text-white/60 underline decoration-white/25 underline-offset-4 transition hover:text-white hover:decoration-white disabled:opacity-40">
+                        Needs changes
+                      </button>
+                    )}
+                    {r.status !== "review" && (
+                      <button type="button" disabled={busy === r.id} onClick={() => decide(r.id, "review")} className="py-1 text-xs font-medium text-white/60 underline decoration-white/25 underline-offset-4 transition hover:text-white hover:decoration-white disabled:opacity-40">
+                        Move back to review
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

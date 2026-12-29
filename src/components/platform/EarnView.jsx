@@ -501,6 +501,7 @@ const TEST_DECISION = {
   review: { status: "review" },
   approved: { status: "approved", decided_at: new Date().toISOString() },
   rejected: { status: "rejected", decided_at: new Date().toISOString(), admin_note: "Tell us a bit more about what you changed after the review." },
+  declined: { status: "declined", decided_at: new Date().toISOString(), admin_note: "This post isn’t about your own experience with evolve." },
 };
 
 export default function EarnView({ user, setUser, bank, onBack, desktop = false }) {
@@ -825,7 +826,7 @@ export default function EarnView({ user, setUser, bank, onBack, desktop = false 
   );
 }
 
-const STATUS_LABEL = { review: "Under review", approved: "Approved", rejected: "Needs changes" };
+const STATUS_LABEL = { review: "Under review", approved: "Approved", rejected: "Needs changes", declined: "Not approved" };
 
 const titleOf = (s) => `${PLATFORM_LABEL[s.platform] || s.platform} · ${FORMAT_LABEL[s.format] || s.format}`;
 const dayOf = (iso) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
@@ -872,7 +873,7 @@ function SubmissionSheet({ s, onClose }) {
       </p>
       {s.admin_note && (
         <div className="sec">
-          <small>{s.status === "approved" ? "Note from evolve" : "What to change"}</small>
+          <small>{{ approved: "Note from evolve", declined: "Why it wasn’t approved" }[s.status] || "What to change"}</small>
           <p className="note">{s.admin_note}</p>
         </div>
       )}

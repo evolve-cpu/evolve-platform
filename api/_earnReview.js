@@ -1,9 +1,13 @@
-// Earn with evolve: approving / asking for changes on a submitted post.
+// Earn with evolve: approving / rejecting / asking for changes on a post.
+//
+// Statuses: "approved", "rejected" = needs changes (its original meaning,
+// kept so older rows stay right), "declined" = a flat no
+// (earn_submission_declined.sql).
 //
 // Two ways in, one decision path (decideSubmission):
 //   • op "earn_review"  — public, gated by the submission's secret
-//                         review_token. It's the page the Approve / Needs
-//                         changes buttons in the content@ email open
+//                         review_token. It's the page the Approve / Reject
+//                         / Needs changes links in the content@ email open
 //                         (src/pages/EarnReview.jsx, /earn-review/:id).
 //   • op "earn_decide"  — admins, from Admin → "earn with evolve".
 // Either way the creator gets an email with the outcome.
@@ -32,9 +36,10 @@ async function creatorOf(db, userId) {
 }
 
 export async function decideSubmission(db, id, decision, note, HttpError) {
-  if (!["approved", "rejected", "review"].includes(decision)) throw new HttpError(400, "bad decision");
+  if (!["approved", "rejected", "declined", "review"].includes(decision)) throw new HttpError(400, "bad decision");
   const clean = String(note || "").trim().slice(0, 2000) || null;
   if (decision === "rejected" && !clean) throw new HttpError(400, "add a note on what to change");
+  if (decision === "declined" && !clean) throw new HttpError(400, "add a reason for the creator");
 
   const { data: s, error } = await db
     .from("earn_submissions")
@@ -67,6 +72,14 @@ export async function decideSubmission(db, id, decision, note, HttpError) {
             "Once it’s live, open Earn with evolve to add the link and screenshots of its reach. Add your bank details there too, if you haven’t yet, so we can send your reward.",
             button("Open Earn with evolve")
           ]
+        : decision === "declined"
+        ? [
+            `Hi ${esc(first)},`,
+            `Thanks for sending your post <b>${esc(label(s))}</b>. We won’t be approving this one, so it isn’t eligible for a reward.`,
+            remarks("Why"),
+            "You’re still in the creator program, and you can send a different post any time from Earn with evolve. Questions? Just reply to this email.",
+            button("Open Earn with evolve")
+          ]
         : [
             `Hi ${esc(first)},`,
             `Thanks for sending your post <b>${esc(label(s))}</b>. Before it’s ready, we’d like a few changes.`,
@@ -74,14 +87,19 @@ export async function decideSubmission(db, id, decision, note, HttpError) {
             "Make the changes and send it again from Earn with evolve, in your account settings. Questions? Just reply to this email.",
             button("Send it again")
           ];
+      const [subject, title] = {
+        approved: ["Your post is approved 🎉", "Post approved!"],
+        declined: ["Your post wasn’t approved", "Post not approved"],
+        rejected: ["A few changes to your post", "Changes needed"]
+      }[decision];
       try {
         await sendEmail({
           from: "noreply@evolvedesign.academy",
           fromName: "Team evolve",
           to: me.email,
           replyTo: "content@evolvedesign.academy",
-          subject: approved ? "Your post is approved 🎉" : "A few changes to your post",
-          html: emailLayout({ title: approved ? "Post approved!" : "Changes needed", preheader: label(s), paragraphs })
+          subject,
+          html: emailLayout({ title, preheader: label(s), paragraphs })
         });
       } catch (err) {
         console.error("earn decision email failed:", err.message);

@@ -286,10 +286,25 @@ function emailLayout({ title, preheader, blocks, signOff = true }: { title: stri
 </body></html>`;
 }
 
-const button = (href: string, text: string, bg = "#FFD007", color = "#161616") =>
-  `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 16px"><tr><td style="background:${bg};border-radius:12px">
-          <a href="${escapeHtml(href)}" style="display:inline-block;padding:14px 26px;font-family:${BODY_FONT};font-size:15px;font-weight:700;color:${color};text-decoration:none">${escapeHtml(text)}</a>
+const button = (href: string, text: string) =>
+  `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 16px"><tr><td style="background:#FFD007;border-radius:12px">
+          <a href="${escapeHtml(href)}" style="display:inline-block;padding:14px 26px;font-family:${BODY_FONT};font-size:15px;font-weight:700;color:#161616;text-decoration:none">${escapeHtml(text)}</a>
         </td></tr></table>`;
+
+// Approve and Reject side by side, "Needs changes" as a text link under them
+const decisionButtons = (reviewUrl: string) => {
+  const cell = (d: string, text: string, bg: string, color: string) =>
+    `<td align="center" style="background:${bg};border-radius:12px">
+          <a href="${escapeHtml(`${reviewUrl}&d=${d}`)}" style="display:inline-block;padding:14px 26px;font-family:${BODY_FONT};font-size:15px;font-weight:700;color:${color};text-decoration:none">${text}</a>
+        </td>`;
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 20px"><tr>
+        ${cell("approve", "Approve", "#FFD007", "#161616")}
+        <td width="12" style="width:12px;font-size:0">&nbsp;</td>
+        ${cell("reject", "Reject", "#DF0586", "#ffffff")}
+      </tr><tr><td colspan="3" align="center" style="padding-top:16px;font-family:${BODY_FONT};font-size:14px">
+          <a href="${escapeHtml(`${reviewUrl}&d=changes`)}" style="color:#ffffff;text-decoration:underline">Needs changes</a>
+        </td></tr></table>`;
+};
 
 const link = (u: string | null) =>
   u ? `<a href="${escapeHtml(u)}" style="color:#FFD007;word-break:break-all">${escapeHtml(u)}</a>` : "";
@@ -439,9 +454,8 @@ async function submissionNotify(req: Request, body: Record<string, unknown>) {
       ]),
       ...(s.review_token
         ? [
-            button(`${reviewUrl}&d=approve`, "Approve"),
-            button(`${reviewUrl}&d=changes`, "Needs changes", "#DF0586", "#ffffff"),
-            `<span style="font-size:13px;color:#9a9a9a">Each button opens a page to confirm and add remarks. The creator is emailed your decision.</span>`
+            decisionButtons(reviewUrl),
+            `<span style="font-size:13px;color:#9a9a9a">Each option opens a page to confirm and add remarks. The creator is emailed your decision.</span>`
           ]
         : ["Review it in Admin → talent pool &amp; platform."])
     ]

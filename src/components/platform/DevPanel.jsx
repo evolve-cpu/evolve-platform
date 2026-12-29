@@ -9,7 +9,7 @@ const GROUPS = [
   ["pool", "Talent pool", [[null, "Real"], ["none", "Not applied"], ["review", "Under review"], ["approved", "Approved"], ["rejected", "Not approved"]]],
   ["ai", "AI profile", [[null, "Real"], ["on", "On"], ["off", "Off"]]],
   ["earn", "Earn program", [[null, "Real"], ["out", "Not joined"], ["in", "Joined"]]],
-  ["earnPost", "Earn post", [[null, "Real"], ["none", "Nothing sent"], ["review", "Under review"], ["approved", "Approved"], ["rejected", "Needs changes"]]],
+  ["earnPost", "Earn post", [[null, "Real"], ["none", "Nothing sent"], ["review", "Under review"], ["approved", "Approved"], ["rejected", "Needs changes"], ["declined", "Not approved"]]],
   ["bank", "Bank details", [[null, "Real"], ["none", "Not added"], ["added", "Added"]]]
 ];
 
