@@ -56,7 +56,7 @@ export default function Setup({ user, onDone, onLogout, preview = false }) {
     <div className="cx cx-setup">
       <div className="col">
         <div className="su-head">
-          <img className="logo" src="/companies/logo.svg" alt="evolve" />
+          <img className="logo" src="/images/evolve-logo.svg" alt="evolve" />
           <h1>Hey {hey} 👋</h1>
           <p className="sub">Welcome to evolve</p>
         </div>

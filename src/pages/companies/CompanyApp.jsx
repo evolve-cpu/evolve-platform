@@ -232,7 +232,7 @@ function Shell({ user, company: realCompany, member, setCompany, setMember, logo
 
         <nav className="bottom-nav" aria-label="Main">
           <div className="side-brand">
-            <img src="/companies/logo.svg" alt="" />
+            <img src="/images/evolve-logo.svg" alt="" />
             <div>
               evolve
               <small>for companies</small>
